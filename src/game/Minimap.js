@@ -197,6 +197,13 @@ export class Minimap {
       ctx.fill();
     }
 
+    // North compass indicator at top of minimap
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+    ctx.font = '700 10px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('N', cx, 5);
+
     // Player (center arrow)
     ctx.translate(cx, cy);
     ctx.rotate(-player.heading);

@@ -15,8 +15,12 @@ const FALLBACK_LANDMARKS = [
   { id: 'srtm_university', name: 'SRTM University Campus', x: -1800, z: 2200, color: '#10b981', type: 'campus' },
   { id: 'nanded_airport', name: 'Shri Guru Gobind Singh Ji Airport', x: 1680, z: -2450, color: '#6366f1', type: 'airport' },
   { id: 'degloor_naka', name: 'Degloor Naka', x: 420, z: 2280, color: '#ef476f', type: 'gate' },
-  { id: 'iti_corner', name: 'ITI Corner', x: 160, z: -835, color: '#118ab2', type: 'chowk' },
-  { id: 'shivaji_nagar', name: 'Shivaji Nagar', x: -785, z: -555, color: '#073b4c', type: 'zone' },
+  { id: 'iti_corner', name: 'ITI Corner', x: 157.7, z: -890.6, color: '#118ab2', type: 'chowk' },
+  { id: 'shivaji_nagar', name: 'Shivaji Nagar', x: -788.7, z: -612.3, color: '#073b4c', type: 'zone' },
+  { id: 'workshop_corner', name: 'Workshop Corner', x: -368, z: -935, color: '#f77f00', type: 'chowk' },
+  { id: 'taroda_naka', name: 'Taroda Naka', x: -158, z: -2338, color: '#fcbf49', type: 'gate' },
+  { id: 'hingoli_gate', name: 'Hingoli Gate', x: 400, z: -590, color: '#00bbf9', type: 'gate' },
+  { id: 'govardhan_ghat', name: 'Govardhan Ghat (Godavari)', x: 578, z: 1525, color: '#00b4d8', type: 'ghat' },
 ];
 
 const STATUES = [
@@ -211,7 +215,7 @@ export class NandedWorld {
     c.width = 256;
     c.height = 256;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#175d8c';
+    ctx.fillStyle = isNight ? '#0f3b5c' : '#175d8c';
     ctx.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 180; i++) {
       ctx.fillStyle = i % 2 === 0 ? 'rgba(120, 200, 255, 0.14)' : 'rgba(10, 40, 70, 0.18)';
