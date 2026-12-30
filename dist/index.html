@@ -3,9 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>Ride for Chai — Nanded City 3D</title>
-    <script type="module" crossorigin src="/assets/index-C1_eD5jM.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-fsXUqk1t.css">
+    <title>MH 26 Rider — Nanded City 3D</title>
+    <script type="module" crossorigin src="/assets/index-DxbUnra2.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DRvkHnN-.css">
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
@@ -14,7 +14,22 @@
     <div id="hud" class="hidden">
       <div class="hud-top-left">
         <div class="zone-pill" id="zone-badge">NANDED · VAZIRABAD</div>
-        <div class="speed-pill" id="speed-badge">0 km/h</div>
+        <div class="hud-pills-row">
+          <div class="speed-pill" id="speed-badge">0 km/h</div>
+          <button id="btn-view-360" class="view-360-btn" type="button" title="Toggle 360° Bike View (O) — Drag/Swipe to orbit" aria-pressed="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+              <circle cx="12" cy="12" r="3"/>
+            </svg>
+            <span id="view-360-label">360°</span>
+          </button>
+        </div>
+        <div class="route-search-bar">
+          <input id="route-search-input" type="text" placeholder="Search Nanded area / road..." list="nanded-places-list" />
+          <datalist id="nanded-places-list"></datalist>
+          <button id="route-go-btn" type="button">Route</button>
+          <button id="route-clear-btn" type="button" class="hidden">✕</button>
+        </div>
       </div>
 
       <div class="hud-top-center">
@@ -37,6 +52,8 @@
           <span><b>Shift</b> Drift</span>
           <span><b>Space</b> Hit / Throw</span>
           <span><b>C</b> Camera</span>
+          <span><b>O</b> 360° View</span>
+          <span><b>H</b> Horn</span>
           <span><b>M</b> Mute</span>
           <span><b>P</b> Menu</span>
         </div>
@@ -45,6 +62,15 @@
 
       <div class="hud-bottom-right">
         <canvas id="minimap" width="180" height="180"></canvas>
+      </div>
+
+      <!-- Clickable Building Info Popup -->
+      <div id="building-info-card" class="building-info-card hidden">
+        <div class="binfo-header">
+          <strong id="binfo-title">Building</strong>
+          <button id="binfo-close" type="button">✕</button>
+        </div>
+        <div id="binfo-body" class="binfo-body"></div>
       </div>
 
       <!-- Mobile Touch Controls -->
@@ -86,6 +112,10 @@
                 <select id="mode-select">
                   <option value="race">Parcel Race (First to Drop-off)</option>
                   <option value="deathmatch">Chai Brawl (3 Min Hold Timer)</option>
+                  <option value="station_hotel">Mission: Station-to-Hotel Pick-up</option>
+                  <option value="market_delivery">Mission: Old Mondha Market Delivery</option>
+                  <option value="heritage_tour">Mission: Nanded Heritage Tour</option>
+                  <option value="river_trial">Mission: Godavari Bridge Time Trial</option>
                 </select>
               </label>
               <label class="setting-item">
@@ -107,6 +137,29 @@
                 <select id="time-select">
                   <option value="day">Nanded Day</option>
                   <option value="night">Nanded Night</option>
+                </select>
+              </label>
+              <label class="setting-item">
+                <span>Weather</span>
+                <select id="weather-select">
+                  <option value="clear">Clear Sky</option>
+                  <option value="cloudy">Cloudy</option>
+                  <option value="rain">Monsoon Rain</option>
+                </select>
+              </label>
+              <label class="setting-item">
+                <span>Graphics</span>
+                <select id="graphics-select">
+                  <option value="high" selected>High (Shadows + Reflections)</option>
+                  <option value="balanced">Balanced (Mobile Fast)</option>
+                </select>
+              </label>
+              <label class="setting-item">
+                <span>Steering</span>
+                <select id="sensitivity-select">
+                  <option value="0.75">Smooth / Low</option>
+                  <option value="1" selected>Normal</option>
+                  <option value="1.28">Responsive / High</option>
                 </select>
               </label>
               <label class="setting-item">

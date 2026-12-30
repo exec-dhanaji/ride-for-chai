@@ -1,7 +1,7 @@
 export const GAME_CONFIG = {
-  title: 'RIDE FOR CHAI',
+  title: 'MH 26 RIDER',
   // Change this to your team's name!
-  teamName: 'Created by Your Team',
+  teamName: 'Nanded · Marathwada',
   city: 'Nanded (MH-26)',
 
   // Riders: swap faceUrl with your own images in public/assets/faces/

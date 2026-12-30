@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TrafficManager } from './TrafficManager.js';
 
 const FALLBACK_LANDMARKS = [
   { id: 'anand_nagar', name: 'Anand Nagar', x: 370, z: -1950, color: '#ffbe0b', type: 'zone' },
@@ -7,7 +8,12 @@ const FALLBACK_LANDMARKS = [
   { id: 'vazirabad', name: 'Vazirabad', x: -210, z: 55, color: '#8338ec', type: 'zone' },
   { id: 'railway_station', name: 'Nanded Railway Station', x: 470, z: -165, color: '#3a86ff', type: 'station' },
   { id: 'old_mondha', name: 'Old Mondha', x: 580, z: 890, color: '#06d6a0', type: 'market' },
-  { id: 'hazur_sahib', name: 'Hazur Sahib', x: 715, z: 1280, color: '#ffd166', type: 'temple' },
+  { id: 'hazur_sahib', name: 'Takht Sachkhand Sri Hazur Sahib', x: 715, z: 1280, color: '#ffd166', type: 'temple' },
+  { id: 'nagina_ghat', name: 'Nagina Ghat', x: 510, z: 1580, color: '#38bdf8', type: 'ghat' },
+  { id: 'nanded_fort', name: 'Nanded Fort (Nandagiri)', x: 80, z: 1540, color: '#d97706', type: 'fort' },
+  { id: 'kaleshwar_mandir', name: 'Kaleshwar Mandir', x: -1350, z: 1750, color: '#f59e0b', type: 'temple' },
+  { id: 'srtm_university', name: 'SRTM University Campus', x: -1800, z: 2200, color: '#10b981', type: 'campus' },
+  { id: 'nanded_airport', name: 'Shri Guru Gobind Singh Ji Airport', x: 1680, z: -2450, color: '#6366f1', type: 'airport' },
   { id: 'degloor_naka', name: 'Degloor Naka', x: 420, z: 2280, color: '#ef476f', type: 'gate' },
   { id: 'iti_corner', name: 'ITI Corner', x: 157.7, z: -890.6, color: '#118ab2', type: 'chowk' },
   { id: 'shivaji_nagar', name: 'Shivaji Nagar', x: -788.7, z: -612.3, color: '#073b4c', type: 'zone' },
@@ -28,18 +34,18 @@ const STATUES = [
 ];
 
 const FAMOUS_SHOPS = [
-  { name: 'VAZIRABAD SPECIAL CHAI', tag: 'HOT ADRAK CHAI • ₹10', color: '#ffbe0b', accent: '#fb5607' },
-  { name: 'MONDHA KIRANA & SPICES', tag: 'WHOLESALE GRAIN MARKET', color: '#06d6a0', accent: '#118ab2' },
-  { name: 'STATION NASHTA & POHA', tag: '24x7 TARRI POHA • IDLI', color: '#3a86ff', accent: '#ffbe0b' },
-  { name: 'DEGLOOR NAKA BIRYANI', tag: 'HYDERABADI DUM BIRYANI', color: '#ef476f', accent: '#ffd166' },
-  { name: 'ANAND NAGAR SWEET MART', tag: 'JALEBI • PEDHA • LASSI', color: '#ff9f1c', accent: '#e71d36' },
-  { name: 'SHRINAGAR CAFE & XEROX', tag: 'COLLEGE HANGOUT SPOT', color: '#fb5607', accent: '#ffbe0b' },
-  { name: 'BABA NAGAR AUTO WORKS', tag: 'SCOOTER REPAIR & NITRO', color: '#ff006e', accent: '#06d6a0' },
-  { name: 'GURUDWARA LANGAR PRASAD', tag: 'TAKHT HAZUR SAHIB', color: '#ffd166', accent: '#3a86ff' },
-  { name: 'ITI CORNER BUN MASKA', tag: 'IRANI CHAI & PAV', color: '#118ab2', accent: '#ffbe0b' },
-  { name: 'SHIVAJI NAGAR BAKERY', tag: 'FRESH KHALI & TOAST', color: '#8338ec', accent: '#ffbe0b' },
-  { name: 'NANDED DAIRY & LASSI', tag: 'PURE MALAI LASSI', color: '#06d6a0', accent: '#ffd166' },
-  { name: 'GODAVARI MEDICAL STORE', tag: '24 HRS CHEMIST', color: '#3a86ff', accent: '#ffffff' },
+  { name: 'वजीराबाद स्पेशल चहा · CHAI', tag: 'गरम अद्रक चहा • ₹10', color: '#ffbe0b', accent: '#fb5607' },
+  { name: 'मोंढा किराणा · KIRANA MART', tag: 'WHOLESALE GRAIN & SPICES', color: '#06d6a0', accent: '#118ab2' },
+  { name: 'स्टेशन नाश्ता · TARRI POHA', tag: '24x7 पोहे • इडली • चाय', color: '#3a86ff', accent: '#ffbe0b' },
+  { name: 'देगलूर नाका बिर्याणी', tag: 'HYDERABADI DUM BIRYANI', color: '#ef476f', accent: '#ffd166' },
+  { name: 'आनंद नगर स्वीट मार्ट', tag: 'जलेबी • पेढा • लस्सी', color: '#ff9f1c', accent: '#e71d36' },
+  { name: 'श्रीनगर कॅफे & झेरॉक्स', tag: 'COLLEGE HANGOUT SPOT', color: '#fb5607', accent: '#ffbe0b' },
+  { name: 'बाबा नगर ऑटो वर्क्स', tag: 'BIKE REPAIR & PUNCTURE', color: '#ff006e', accent: '#06d6a0' },
+  { name: 'गुरुद्वारा लंगर प्रसाद', tag: 'तख्त सचखंड श्री हजूर साहिब', color: '#ffd166', accent: '#3a86ff' },
+  { name: 'आयटीआय कॉर्नर बन मस्का', tag: 'IRANI CHAI & BUN MASKA', color: '#118ab2', accent: '#ffbe0b' },
+  { name: 'शिवाजी नगर बेकरी', tag: 'ताजा पाव • खारी • टोस्ट', color: '#8338ec', accent: '#ffbe0b' },
+  { name: 'नांदेड डेअरी & लस्सी', tag: 'PURE MALAI LASSI', color: '#06d6a0', accent: '#ffd166' },
+  { name: 'गोदावरी मेडिकल स्टोअर', tag: '24 तास केमिस्ट · CHEMIST', color: '#3a86ff', accent: '#ffffff' },
 ];
 
 export class NandedWorld {
@@ -57,14 +63,23 @@ export class NandedWorld {
     this.trafficSignals = [];
     this.pickups = [];
     this.traffic = [];
+    this.speedBreakers = [];
+    this.roadGrid = new Map();
+    this.trafficManager = null;
+    this.buildingPickables = [];
+    this.respectZones = [];
+    this.liveHoardings = [];
     this.animatedProps = [];
     this.train = null;
     this.railSegments = [];
+    this.waterTex = null;
+    this.isNight = false;
     this.bounds = { minX: -2600, maxX: 2600, minZ: -2900, maxZ: 2900 };
     this.roadTopY = 0.08;
   }
 
   async load(isNight = false) {
+    this.isNight = isNight;
     let mapData = null;
     try {
       const res = await fetch('/data/nanded-map.json');
@@ -77,7 +92,12 @@ export class NandedWorld {
       mapData = this.buildFallbackMap();
     }
 
-    this.landmarks = mapData.landmarks || FALLBACK_LANDMARKS;
+    this.landmarks = mapData.landmarks ? [...mapData.landmarks] : [...FALLBACK_LANDMARKS];
+    for (const flm of FALLBACK_LANDMARKS) {
+      if (!this.landmarks.some((l) => l.id === flm.id)) {
+        this.landmarks.push(flm);
+      }
+    }
     this.roads = mapData.roads || [];
     this.railways = mapData.railways || [];
     this.water = mapData.water || [];
@@ -88,17 +108,26 @@ export class NandedWorld {
     this.buildGround(isNight);
     this.buildGodavariRiver(isNight);
     this.buildCementRoads(this.roads, isNight);
+    this.buildRoadSpatialGrid();
+    this.buildRoadGraph();
+    this.buildGodavariBridges(isNight);
+    this.buildIndianRoadDetails(isNight);
     this.buildRailways();
     this.buildBuildings(mapData.buildings || [], isNight);
     this.buildTrees();
     this.buildRoadLamps(isNight);
+    this.buildUtilityWires();
     this.buildTrafficSignals();
     this.buildAreaArches(isNight);
     this.buildSpecialDistricts(isNight);
     this.buildStatues();
+    this.buildRespectZones();
+    this.buildLiveHoardings();
     this.buildRoadsideShops(isNight);
     this.buildPickups();
-    this.buildTraffic();
+    this.trafficManager = new TrafficManager(this);
+    this.trafficManager.build(isNight);
+    this.traffic = this.trafficManager.vehicles;
   }
 
   buildFallbackMap() {
@@ -121,20 +150,69 @@ export class NandedWorld {
     return { landmarks: lms, roads, buildings };
   }
 
+  createGroundTexture(isNight) {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = isNight ? '#161b22' : '#9c9378';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 1600; i++) {
+      const x = Math.random() * 256;
+      const y = Math.random() * 256;
+      const r = 1 + Math.random() * 3;
+      if (i % 5 === 0) {
+        ctx.fillStyle = isNight ? 'rgba(34, 65, 48, 0.35)' : 'rgba(92, 118, 68, 0.32)';
+      } else if (i % 2 === 0) {
+        ctx.fillStyle = isNight ? 'rgba(255,255,255,0.03)' : 'rgba(255,250,235,0.12)';
+      } else {
+        ctx.fillStyle = 'rgba(0,0,0,0.09)';
+      }
+      ctx.fillRect(x, y, r, r);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(160, 160);
+    return tex;
+  }
+
   buildGround(isNight) {
     const groundGeo = new THREE.PlaneGeometry(8000, 8000);
-    const groundMat = new THREE.MeshLambertMaterial({
-      color: isNight ? 0x151920 : 0xc4baa2,
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: this.createGroundTexture(isNight),
+      roughness: 0.95,
+      metalness: 0.0,
     });
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.05;
+    ground.position.y = -0.04;
+    ground.receiveShadow = true;
     this.group.add(ground);
   }
 
   buildGodavariRiver(isNight = false) {
-    const waterColor = isNight ? 0x0f3b5c : 0x1d6fa5;
-    const waterMat = new THREE.MeshLambertMaterial({ color: waterColor, side: THREE.DoubleSide });
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = isNight ? '#0f3b5c' : '#175d8c';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 180; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(120, 200, 255, 0.14)' : 'rgba(10, 40, 70, 0.18)';
+      ctx.fillRect(Math.random() * 256, Math.random() * 256, 18 + Math.random() * 26, 2);
+    }
+    this.waterTex = new THREE.CanvasTexture(c);
+    this.waterTex.wrapS = THREE.RepeatWrapping;
+    this.waterTex.wrapT = THREE.RepeatWrapping;
+    this.waterTex.repeat.set(45, 3);
+
+    const waterMat = new THREE.MeshStandardMaterial({
+      map: this.waterTex,
+      roughness: 0.18,
+      metalness: 0.35,
+      side: THREE.DoubleSide,
+    });
 
     const rivers = this.water.filter((w) => w.kind === 'river' && w.points?.length >= 2);
     const polygons = this.water.filter((w) => w.kind !== 'river' && w.points?.length >= 3);
@@ -142,6 +220,7 @@ export class NandedWorld {
     if (rivers.length || polygons.length) {
       const pos = [];
       const norm = [];
+      const uvs = [];
       const idx = [];
       let vert = 0;
 
@@ -165,6 +244,7 @@ export class NandedWorld {
             x2 - nx, y, z2 - nz
           );
           norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+          uvs.push(0, 0, 0, 1, len / 120, 0, len / 120, 1);
           idx.push(vert, vert + 1, vert + 2, vert + 1, vert + 3, vert + 2);
           vert += 4;
         }
@@ -174,8 +254,11 @@ export class NandedWorld {
         const riverGeo = new THREE.BufferGeometry();
         riverGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         riverGeo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+        riverGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
         riverGeo.setIndex(idx);
-        this.group.add(new THREE.Mesh(riverGeo, waterMat));
+        const riverMesh = new THREE.Mesh(riverGeo, waterMat);
+        riverMesh.receiveShadow = true;
+        this.group.add(riverMesh);
       }
 
       for (const poly of polygons) {
@@ -189,39 +272,101 @@ export class NandedWorld {
         const polyMesh = new THREE.Mesh(polyGeo, waterMat);
         polyMesh.rotation.x = -Math.PI / 2;
         polyMesh.position.y = 0.015;
+        polyMesh.receiveShadow = true;
         this.group.add(polyMesh);
       }
       return;
     }
 
-    // Fallback Godavari river plane if no OSM water data is present
-    const riverGeo = new THREE.PlaneGeometry(6000, 150);
-    const river = new THREE.Mesh(riverGeo, waterMat);
+    // Fallback Godavari river plane + Stone Ghat Embankments if no OSM water data is present
+    const riverGroup = new THREE.Group();
+    riverGroup.position.set(0, 0.02, 1650);
+    riverGroup.rotation.z = 0;
+    riverGroup.rotation.y = -0.08;
+
+    const river = new THREE.Mesh(new THREE.PlaneGeometry(6000, 150), waterMat);
     river.rotation.x = -Math.PI / 2;
-    river.rotation.z = 0.08;
-    river.position.set(0, 0.01, 1650);
-    this.group.add(river);
+    river.receiveShadow = true;
+    riverGroup.add(river);
+
+    // 3D Stone Ghat Embankments along both banks
+    const ghatMat = new THREE.MeshStandardMaterial({ color: 0x9b8f7a, roughness: 0.9 });
+    for (const side of [-1, 1]) {
+      const bank = new THREE.Mesh(new THREE.BoxGeometry(6000, 1.4, 10), ghatMat);
+      bank.position.set(0, 0.55, side * 78);
+      bank.receiveShadow = true;
+      bank.castShadow = true;
+      riverGroup.add(bank);
+
+      const step = new THREE.Mesh(new THREE.BoxGeometry(6000, 0.7, 5), ghatMat);
+      step.position.set(0, 0.25, side * 72);
+      step.receiveShadow = true;
+      riverGroup.add(step);
+    }
+
+    this.group.add(riverGroup);
   }
 
   createConcreteTexture(isNight) {
     const c = document.createElement('canvas');
-    c.width = 128;
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = isNight ? '#282c34' : '#4a4e57';
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Subtle tire wear tracks in left & right lanes
+    ctx.fillStyle = isNight ? 'rgba(10,12,16,0.34)' : 'rgba(25,28,34,0.22)';
+    ctx.fillRect(42, 0, 42, 256);
+    ctx.fillRect(172, 0, 42, 256);
+
+    // Fine asphalt stone aggregate speckle
+    for (let i = 0; i < 2400; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.12)';
+      ctx.fillRect(Math.random() * 256, Math.random() * 256, 1.5, 1.5);
+    }
+
+    // Realistic hairline asphalt cracks
+    ctx.strokeStyle = 'rgba(12,14,18,0.45)';
+    ctx.lineWidth = 1.2;
+    for (let k = 0; k < 5; k++) {
+      let cx = Math.random() * 256;
+      let cy = Math.random() * 256;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      for (let s = 0; s < 5; s++) {
+        cx += (Math.random() - 0.5) * 28;
+        cy += (Math.random() - 0.5) * 28;
+        ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+    }
+
+    // Concrete / tar expansion seams
+    ctx.strokeStyle = 'rgba(0,0,0,0.26)';
+    ctx.lineWidth = 2;
+    for (const y of [64, 192]) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(256, y);
+      ctx.stroke();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
+
+  createCurbTexture(isNight) {
+    const c = document.createElement('canvas');
+    c.width = 64;
     c.height = 128;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = isNight ? '#585e68' : '#a7adb5';
-    ctx.fillRect(0, 0, 128, 128);
-    // Subtle cement speckle & expansion joints
-    for (let i = 0; i < 220; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.07)';
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
-    }
-    ctx.strokeStyle = 'rgba(0,0,0,0.16)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, 64);
-    ctx.lineTo(128, 64);
-    ctx.stroke();
-
+    ctx.fillStyle = isNight ? '#a38217' : '#f4b41a';
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillStyle = isNight ? '#1d2128' : '#262b33';
+    ctx.fillRect(0, 64, 64, 64);
     const tex = new THREE.CanvasTexture(c);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
@@ -235,22 +380,45 @@ export class NandedWorld {
     const roadIdx = [];
     let roadVert = 0;
 
+    // 3D Raised Sidewalk / Curb geometry (top + vertical inner curb face)
     const curbPos = [];
     const curbNorm = [];
+    const curbUv = [];
     const curbIdx = [];
     let curbVert = 0;
+
+    // 3D Center Median Dividers for major roads
+    const medPos = [];
+    const medNorm = [];
+    const medUv = [];
+    const medIdx = [];
+    let medVert = 0;
 
     const dashPos = [];
     const dashNorm = [];
     const dashIdx = [];
     let dashVert = 0;
 
+    const edgePos = [];
+    const edgeNorm = [];
+    const edgeIdx = [];
+    let edgeVert = 0;
+
+    const pushQuad = (pos, norm, uv, idx, vCount, p1, p2, p3, p4, n, uScale = 1, vScale = 1) => {
+      pos.push(...p1, ...p2, ...p3, ...p4);
+      norm.push(...n, ...n, ...n, ...n);
+      if (uv) uv.push(0, 0, uScale, 0, 0, vScale, uScale, vScale);
+      idx.push(vCount, vCount + 1, vCount + 2, vCount + 1, vCount + 3, vCount + 2);
+      return vCount + 4;
+    };
+
     for (const road of roads) {
       const pts = road.points;
       const fullW = road.width || 10;
       const halfW = fullW * 0.5;
-      const curbHalfW = halfW + 1.1;
+      const curbOuterW = halfW + 1.4;
       const isMajor = road.kind === 'primary' || road.kind === 'trunk' || road.kind === 'secondary';
+      const hasMedian = (road.kind === 'primary' || road.kind === 'trunk') && fullW >= 14;
 
       for (let i = 0; i < pts.length - 1; i++) {
         const [x1, z1] = pts[i];
@@ -271,19 +439,33 @@ export class NandedWorld {
         const nx = -dirZ;
         const nz = dirX;
 
-        // Concrete Curb / Sidewalk border
-        const cy = 0.03;
-        curbPos.push(
-          x1 + nx * curbHalfW, cy, z1 + nz * curbHalfW,
-          x1 - nx * curbHalfW, cy, z1 - nz * curbHalfW,
-          x2 + nx * curbHalfW, cy, z2 + nz * curbHalfW,
-          x2 - nx * curbHalfW, cy, z2 - nz * curbHalfW
-        );
-        curbNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
-        curbIdx.push(curbVert, curbVert + 1, curbVert + 2, curbVert + 1, curbVert + 3, curbVert + 2);
-        curbVert += 4;
+        // 3D Raised Curbs / Sidewalks on left (+nx) and right (-nx)
+        const curbTopY = isMajor ? 0.24 : 0.16;
+        const curbBotY = 0.04;
+        for (const side of [1, -1]) {
+          const inOff = side * halfW;
+          const outOff = side * curbOuterW;
+          // Top of sidewalk
+          curbVert = pushQuad(
+            curbPos, curbNorm, curbUv, curbIdx, curbVert,
+            [x1 + nx * outOff, curbTopY, z1 + nz * outOff],
+            [x1 + nx * inOff, curbTopY, z1 + nz * inOff],
+            [x2 + nx * outOff, curbTopY, z2 + nz * outOff],
+            [x2 + nx * inOff, curbTopY, z2 + nz * inOff],
+            [0, 1, 0], 1, len / 3
+          );
+          // Vertical inner curb face
+          curbVert = pushQuad(
+            curbPos, curbNorm, curbUv, curbIdx, curbVert,
+            [x1 + nx * inOff, curbTopY, z1 + nz * inOff],
+            [x1 + nx * inOff, curbBotY, z1 + nz * inOff],
+            [x2 + nx * inOff, curbTopY, z2 + nz * inOff],
+            [x2 + nx * inOff, curbBotY, z2 + nz * inOff],
+            [-nx * side, 0, -nz * side], 1, len / 3
+          );
+        }
 
-        // Cement Concrete Road Surface
+        // Cement Concrete / Asphalt Road Surface
         const ry = isMajor ? this.roadTopY : 0.06;
         roadPos.push(
           x1 + nx * halfW, ry, z1 + nz * halfW,
@@ -296,54 +478,153 @@ export class NandedWorld {
         roadIdx.push(roadVert, roadVert + 1, roadVert + 2, roadVert + 1, roadVert + 3, roadVert + 2);
         roadVert += 4;
 
-        // Dashed yellow/white lane markings on major concrete roads
+        // 3D Center Median Divider on wide trunk/primary roads
+        if (hasMedian && len > 14) {
+          const mw = 0.42;
+          const myTop = ry + 0.28;
+          const trim = 1.8;
+          const mx1 = x1 + dirX * trim;
+          const mz1 = z1 + dirZ * trim;
+          const mx2 = x2 - dirX * trim;
+          const mz2 = z2 - dirZ * trim;
+          const mLen = Math.max(1, len - trim * 2);
+
+          // Top
+          medVert = pushQuad(
+            medPos, medNorm, medUv, medIdx, medVert,
+            [mx1 + nx * mw, myTop, mz1 + nz * mw],
+            [mx1 - nx * mw, myTop, mz1 - nz * mw],
+            [mx2 + nx * mw, myTop, mz2 + nz * mw],
+            [mx2 - nx * mw, myTop, mz2 - nz * mw],
+            [0, 1, 0], 1, mLen / 2.5
+          );
+          // Left side wall
+          medVert = pushQuad(
+            medPos, medNorm, medUv, medIdx, medVert,
+            [mx1 + nx * mw, myTop, mz1 + nz * mw],
+            [mx1 + nx * mw, ry, mz1 + nz * mw],
+            [mx2 + nx * mw, myTop, mz2 + nz * mw],
+            [mx2 + nx * mw, ry, mz2 + nz * mw],
+            [nx, 0, nz], 1, mLen / 2.5
+          );
+          // Right side wall
+          medVert = pushQuad(
+            medPos, medNorm, medUv, medIdx, medVert,
+            [mx1 - nx * mw, ry, mz1 - nz * mw],
+            [mx1 - nx * mw, myTop, mz1 - nz * mw],
+            [mx2 - nx * mw, ry, mz2 - nz * mw],
+            [mx2 - nx * mw, myTop, mz2 - nz * mw],
+            [-nx, 0, -nz], 1, mLen / 2.5
+          );
+        }
+
+        // White solid edge lines + dashed center lane markings on major roads
         if (isMajor && len > 8) {
-          const dashLen = 4.0;
-          const gapLen = 5.0;
-          const step = dashLen + gapLen;
-          const dy = this.roadTopY + 0.015;
-          const lw = 0.22;
-          for (let d = 1; d + dashLen < len; d += step) {
-            const sx = x1 + dirX * d;
-            const sz = z1 + dirZ * d;
-            const ex = x1 + dirX * (d + dashLen);
-            const ez = z1 + dirZ * (d + dashLen);
-            dashPos.push(
-              sx + nx * lw, dy, sz + nz * lw,
-              sx - nx * lw, dy, sz - nz * lw,
-              ex + nx * lw, dy, ez + nz * lw,
-              ex - nx * lw, dy, ez - nz * lw
+          const ey = this.roadTopY + 0.014;
+          const ew = 0.16;
+          for (const side of [1, -1]) {
+            const eOff = side * (halfW - 0.45);
+            edgePos.push(
+              x1 + nx * (eOff + ew), ey, z1 + nz * (eOff + ew),
+              x1 + nx * (eOff - ew), ey, z1 + nz * (eOff - ew),
+              x2 + nx * (eOff + ew), ey, z2 + nz * (eOff + ew),
+              x2 + nx * (eOff - ew), ey, z2 + nz * (eOff - ew)
             );
-            dashNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
-            dashIdx.push(dashVert, dashVert + 1, dashVert + 2, dashVert + 1, dashVert + 3, dashVert + 2);
-            dashVert += 4;
+            edgeNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+            edgeIdx.push(edgeVert, edgeVert + 1, edgeVert + 2, edgeVert + 1, edgeVert + 3, edgeVert + 2);
+            edgeVert += 4;
+          }
+
+          if (!hasMedian) {
+            const dashLen = 4.0;
+            const gapLen = 5.0;
+            const step = dashLen + gapLen;
+            const dy = this.roadTopY + 0.015;
+            const lw = 0.2;
+            for (let d = 1; d + dashLen < len; d += step) {
+              const sx = x1 + dirX * d;
+              const sz = z1 + dirZ * d;
+              const ex = x1 + dirX * (d + dashLen);
+              const ez = z1 + dirZ * (d + dashLen);
+              dashPos.push(
+                sx + nx * lw, dy, sz + nz * lw,
+                sx - nx * lw, dy, sz - nz * lw,
+                ex + nx * lw, dy, ez + nz * lw,
+                ex - nx * lw, dy, ez - nz * lw
+              );
+              dashNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+              dashIdx.push(dashVert, dashVert + 1, dashVert + 2, dashVert + 1, dashVert + 3, dashVert + 2);
+              dashVert += 4;
+            }
           }
         }
       }
     }
 
-    // Curb mesh
+    // 3D Raised Curbs mesh
     const curbGeo = new THREE.BufferGeometry();
     curbGeo.setAttribute('position', new THREE.Float32BufferAttribute(curbPos, 3));
     curbGeo.setAttribute('normal', new THREE.Float32BufferAttribute(curbNorm, 3));
+    curbGeo.setAttribute('uv', new THREE.Float32BufferAttribute(curbUv, 2));
     curbGeo.setIndex(curbIdx);
-    this.group.add(new THREE.Mesh(curbGeo, new THREE.MeshLambertMaterial({
-      color: isNight ? 0x3b4048 : 0x6f747c,
+    const curbMesh = new THREE.Mesh(curbGeo, new THREE.MeshStandardMaterial({
+      map: this.createCurbTexture(isNight),
+      roughness: 0.88,
       side: THREE.DoubleSide,
-    })));
+    }));
+    curbMesh.receiveShadow = true;
+    curbMesh.castShadow = true;
+    this.group.add(curbMesh);
 
-    // Cement Concrete road mesh
+    // Road Surface mesh
     const roadGeo = new THREE.BufferGeometry();
     roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPos, 3));
     roadGeo.setAttribute('normal', new THREE.Float32BufferAttribute(roadNorm, 3));
     roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUv, 2));
     roadGeo.setIndex(roadIdx);
-    this.group.add(new THREE.Mesh(roadGeo, new THREE.MeshLambertMaterial({
-      map: this.createConcreteTexture(isNight),
+    const roadTex = this.createConcreteTexture(isNight);
+    this.roadMaterial = new THREE.MeshStandardMaterial({
+      map: roadTex,
+      bumpMap: roadTex,
+      bumpScale: 0.04,
+      roughness: 0.78,
+      metalness: 0.06,
       side: THREE.DoubleSide,
-    })));
+    });
+    const roadMesh = new THREE.Mesh(roadGeo, this.roadMaterial);
+    roadMesh.receiveShadow = true;
+    this.group.add(roadMesh);
 
-    // Lane markings
+    // 3D Center Medians mesh
+    if (medPos.length) {
+      const medGeo = new THREE.BufferGeometry();
+      medGeo.setAttribute('position', new THREE.Float32BufferAttribute(medPos, 3));
+      medGeo.setAttribute('normal', new THREE.Float32BufferAttribute(medNorm, 3));
+      medGeo.setAttribute('uv', new THREE.Float32BufferAttribute(medUv, 2));
+      medGeo.setIndex(medIdx);
+      const medMesh = new THREE.Mesh(medGeo, new THREE.MeshStandardMaterial({
+        map: this.createCurbTexture(isNight),
+        roughness: 0.78,
+        side: THREE.DoubleSide,
+      }));
+      medMesh.castShadow = true;
+      medMesh.receiveShadow = true;
+      this.group.add(medMesh);
+    }
+
+    // White edge lines
+    if (edgePos.length) {
+      const edgeGeo = new THREE.BufferGeometry();
+      edgeGeo.setAttribute('position', new THREE.Float32BufferAttribute(edgePos, 3));
+      edgeGeo.setAttribute('normal', new THREE.Float32BufferAttribute(edgeNorm, 3));
+      edgeGeo.setIndex(edgeIdx);
+      this.group.add(new THREE.Mesh(edgeGeo, new THREE.MeshBasicMaterial({
+        color: isNight ? 0xcbd5e1 : 0xf1f5f9,
+        side: THREE.DoubleSide,
+      })));
+    }
+
+    // Center dashed lane markings
     if (dashPos.length) {
       const dashGeo = new THREE.BufferGeometry();
       dashGeo.setAttribute('position', new THREE.Float32BufferAttribute(dashPos, 3));
@@ -438,31 +719,49 @@ export class NandedWorld {
     }
 
     const trunkInst = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.28, 0.38, 2.8, 6),
-      new THREE.MeshLambertMaterial({ color: 0x5c4033 }),
+      new THREE.CylinderGeometry(0.24, 0.42, 3.2, 8),
+      new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.9 }),
       pts.length
     );
     const crownInst = new THREE.InstancedMesh(
-      new THREE.DodecahedronGeometry(1.9, 0),
-      new THREE.MeshLambertMaterial({ color: 0x2d6a4f }),
+      new THREE.IcosahedronGeometry(2.1, 1),
+      new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.85 }),
       pts.length
     );
+    const upperCrownInst = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(1.5, 1),
+      new THREE.MeshStandardMaterial({ color: 0x40916c, roughness: 0.82 }),
+      pts.length
+    );
+    trunkInst.castShadow = true;
+    trunkInst.receiveShadow = true;
+    crownInst.castShadow = true;
+    crownInst.receiveShadow = true;
+    upperCrownInst.castShadow = true;
+
     const dummy = new THREE.Object3D();
     pts.forEach((p, idx) => {
-      dummy.position.set(p.x, 1.4, p.z);
+      dummy.position.set(p.x, 1.6, p.z);
       dummy.scale.set(1, 1, 1);
+      dummy.rotation.set(0, idx * 0.7, 0);
       dummy.updateMatrix();
       trunkInst.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(p.x, 3.8, p.z);
-      const s = 0.85 + (idx % 4) * 0.15;
-      dummy.scale.set(s, s, s);
+      const s = 0.85 + (idx % 4) * 0.16;
+      dummy.position.set(p.x, 4.0, p.z);
+      dummy.scale.set(s, s * 0.85, s);
       dummy.updateMatrix();
       crownInst.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(p.x + 0.35, 5.2, p.z - 0.25);
+      dummy.scale.set(s * 0.9, s * 0.85, s * 0.9);
+      dummy.updateMatrix();
+      upperCrownInst.setMatrixAt(idx, dummy.matrix);
     });
     trunkInst.instanceMatrix.needsUpdate = true;
     crownInst.instanceMatrix.needsUpdate = true;
-    this.group.add(trunkInst, crownInst);
+    upperCrownInst.instanceMatrix.needsUpdate = true;
+    this.group.add(trunkInst, crownInst, upperCrownInst);
   }
 
   buildSpecialDistricts(isNight) {
@@ -564,6 +863,114 @@ export class NandedWorld {
       g.add(busSign);
       this.group.add(g);
     }
+
+    // 4. TAKHT SACHKHAND SRI HAZUR ABCHAL NAGAR SAHIB (Respectful slow-ride landmark)
+    const hsLm = this.landmarks.find((l) => l.id === 'hazur_sahib');
+    if (hsLm) {
+      const g = new THREE.Group();
+      g.position.set(hsLm.x, 0, hsLm.z - 22);
+      const marbleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+      const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.25, metalness: 0.85 });
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(28, 8, 22), marbleMat);
+      base.position.y = 4;
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(5.5, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.6), goldMat);
+      dome.position.y = 9.5;
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.35, 3.2, 8), goldMat);
+      spire.position.y = 14.5;
+      const sign = new THREE.Mesh(
+        new THREE.BoxGeometry(24, 3.2, 0.5),
+        new THREE.MeshBasicMaterial({
+          map: this.makeSignTexture('TAKHT SACHKHAND SRI HAZUR SAHIB', 'तख्त सचखंड श्री हजूर साहिब · CALM ZONE', '#1e3a8a', '#ffd166'),
+        })
+      );
+      sign.position.set(0, 9.2, 11.4);
+      g.add(base, dome, spire, sign);
+      this.group.add(g);
+    }
+
+    // 5. NANDED FORT (NANDAGIRI) & NAGINA GHAT
+    const fortLm = this.landmarks.find((l) => l.id === 'nanded_fort');
+    if (fortLm) {
+      const g = new THREE.Group();
+      g.position.set(fortLm.x, 0, fortLm.z - 18);
+      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x786855, roughness: 0.92 });
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(26, 7, 6), stoneMat);
+      wall.position.y = 3.5;
+      for (const bx of [-12, 12]) {
+        const bastion = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.8, 9.5, 10), stoneMat);
+        bastion.position.set(bx, 4.75, 0);
+        g.add(bastion);
+      }
+      const sign = new THREE.Mesh(
+        new THREE.BoxGeometry(20, 2.8, 0.5),
+        new THREE.MeshBasicMaterial({ map: this.makeSignTexture('NANDED FORT (NANDAGIRI)', 'HISTORIC HERITAGE FORT', '#451a03', '#f59e0b') })
+      );
+      sign.position.set(0, 8.2, 3.4);
+      g.add(wall, sign);
+      this.group.add(g);
+    }
+
+    const ghatLm = this.landmarks.find((l) => l.id === 'nagina_ghat');
+    if (ghatLm) {
+      const g = new THREE.Group();
+      g.position.set(ghatLm.x, 0, ghatLm.z);
+      const ghatMat = new THREE.MeshStandardMaterial({ color: 0xb6ad9e, roughness: 0.88 });
+      for (let s = 0; s < 4; s++) {
+        const step = new THREE.Mesh(new THREE.BoxGeometry(28, 0.6, 3.5), ghatMat);
+        step.position.set(0, 0.3 + s * 0.45, -s * 2.5);
+        g.add(step);
+      }
+      const sign = new THREE.Mesh(
+        new THREE.BoxGeometry(18, 2.6, 0.5),
+        new THREE.MeshBasicMaterial({ map: this.makeSignTexture('NAGINA GHAT · गोदावरी घाट', 'SACRED RIVERFRONT · CALM ZONE', '#0c4a6e', '#38bdf8') })
+      );
+      sign.position.set(0, 5.2, -10);
+      g.add(sign);
+      this.group.add(g);
+    }
+
+    // 6. KALESHWAR MANDIR, SRTM UNIVERSITY & AIRPORT
+    const kalLm = this.landmarks.find((l) => l.id === 'kaleshwar_mandir');
+    if (kalLm) {
+      const g = new THREE.Group();
+      g.position.set(kalLm.x, 0, kalLm.z - 16);
+      const templeMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.7 });
+      const hall = new THREE.Mesh(new THREE.BoxGeometry(14, 5.5, 14), templeMat);
+      hall.position.y = 2.75;
+      const shikhara = new THREE.Mesh(new THREE.ConeGeometry(4.2, 8.5, 6), new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.6 }));
+      shikhara.position.y = 9.5;
+      g.add(hall, shikhara);
+      this.group.add(g);
+    }
+
+    const uniLm = this.landmarks.find((l) => l.id === 'srtm_university');
+    if (uniLm) {
+      const g = new THREE.Group();
+      g.position.set(uniLm.x, 0, uniLm.z - 18);
+      const bldg = new THREE.Mesh(new THREE.BoxGeometry(32, 9, 14), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.75 }));
+      bldg.position.y = 4.5;
+      const sign = new THREE.Mesh(
+        new THREE.BoxGeometry(24, 3, 0.5),
+        new THREE.MeshBasicMaterial({ map: this.makeSignTexture('SRTM UNIVERSITY', 'SWAMI RAMANAND TEERTH MARATHWADA', '#064e3b', '#10b981') })
+      );
+      sign.position.set(0, 8.8, 7.4);
+      g.add(bldg, sign);
+      this.group.add(g);
+    }
+
+    const airLm = this.landmarks.find((l) => l.id === 'nanded_airport');
+    if (airLm) {
+      const g = new THREE.Group();
+      g.position.set(airLm.x, 0, airLm.z - 20);
+      const term = new THREE.Mesh(new THREE.BoxGeometry(34, 8, 14), new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.25, metalness: 0.65 }));
+      term.position.y = 4;
+      const runway = new THREE.Mesh(new THREE.PlaneGeometry(180, 22), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 }));
+      runway.rotation.x = -Math.PI / 2;
+      runway.position.set(0, 0.06, -32);
+      g.add(term, runway);
+      this.group.add(g);
+    }
   }
 
   // Clamp any point (scooter, pickup, spawn) onto the nearest real Nanded road!
@@ -596,28 +1003,457 @@ export class NandedWorld {
     const dist = Math.sqrt(bestDistSq);
     const maxOffset = Math.max(3.5, bestSeg.halfW - 1.2);
     if (dist <= maxOffset) {
-      return { x, z, onRoad: true };
+      return { x, z, onRoad: true, seg: bestSeg, roadX: bestX, roadZ: bestZ };
     }
     const ratio = maxOffset / dist;
     return {
       x: bestX + (x - bestX) * ratio,
       z: bestZ + (z - bestZ) * ratio,
       onRoad: false,
+      seg: bestSeg,
+      roadX: bestX,
+      roadZ: bestZ,
     };
   }
 
-  createBuildingTexture(isNight) {
+  buildRoadSpatialGrid() {
+    this.roadGrid.clear();
+    const cellSize = 80;
+    for (const seg of this.roadSegments) {
+      const minCX = Math.floor((Math.min(seg.x1, seg.x2) - seg.halfW - 25) / cellSize);
+      const maxCX = Math.floor((Math.max(seg.x1, seg.x2) + seg.halfW + 25) / cellSize);
+      const minCZ = Math.floor((Math.min(seg.z1, seg.z2) - seg.halfW - 25) / cellSize);
+      const maxCZ = Math.floor((Math.max(seg.z1, seg.z2) + seg.halfW + 25) / cellSize);
+      for (let cx = minCX; cx <= maxCX; cx++) {
+        for (let cz = minCZ; cz <= maxCZ; cz++) {
+          const key = `${cx},${cz}`;
+          let list = this.roadGrid.get(key);
+          if (!list) {
+            list = [];
+            this.roadGrid.set(key, list);
+          }
+          list.push(seg);
+        }
+      }
+    }
+  }
+
+  isOverlappingRoad(x, z, pad = 4) {
+    const cellSize = 80;
+    const cx = Math.floor(x / cellSize);
+    const cz = Math.floor(z / cellSize);
+    const list = this.roadGrid.get(`${cx},${cz}`);
+    if (!list) return false;
+
+    for (const seg of list) {
+      const dx = seg.x2 - seg.x1;
+      const dz = seg.z2 - seg.z1;
+      const lenSq = dx * dx + dz * dz;
+      if (lenSq < 0.01) continue;
+      let t = ((x - seg.x1) * dx + (z - seg.z1) * dz) / lenSq;
+      t = Math.max(0, Math.min(1, t));
+      const px = seg.x1 + t * dx;
+      const pz = seg.z1 + t * dz;
+      const minDist = seg.halfW + pad + 1.5;
+      if ((x - px) * (x - px) + (z - pz) * (z - pz) < minDist * minDist) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  buildRoadGraph() {
+    const nodeMap = new Map();
+    const keyFor = (x, z) => `${Math.round(x / 6) * 6},${Math.round(z / 6) * 6}`;
+    for (const seg of this.driveableSegments) {
+      const k1 = keyFor(seg.x1, seg.z1);
+      const k2 = keyFor(seg.x2, seg.z2);
+      if (!nodeMap.has(k1)) nodeMap.set(k1, []);
+      if (!nodeMap.has(k2)) nodeMap.set(k2, []);
+      nodeMap.get(k1).push({ seg, end: 1 });
+      nodeMap.get(k2).push({ seg, end: -1 });
+      seg.nodeKeyA = k1;
+      seg.nodeKeyB = k2;
+    }
+    this.roadGraph = nodeMap;
+  }
+
+  buildGodavariBridges(isNight) {
+    // Realistic 3D concrete bridges spanning the Godavari River (around z = 1650)
+    const bridgeXs = [520, -280];
+    const deckMat = new THREE.MeshStandardMaterial({ color: isNight ? 0x4b5563 : 0x9ca3af, roughness: 0.85 });
+    const railMat = new THREE.MeshStandardMaterial({ color: isNight ? 0x374151 : 0xd1d5db, roughness: 0.7 });
+    const pierMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.9 });
+
+    for (const bx of bridgeXs) {
+      const g = new THREE.Group();
+      g.position.set(bx, 0, 1650);
+
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(18, 0.9, 175), deckMat);
+      deck.position.y = 0.65;
+      deck.receiveShadow = true;
+      deck.castShadow = true;
+      g.add(deck);
+
+      for (const side of [-8.6, 8.6]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.3, 175), railMat);
+        rail.position.set(side, 1.65, 0);
+        rail.castShadow = true;
+        g.add(rail);
+      }
+
+      for (let pz = -60; pz <= 60; pz += 30) {
+        const pier = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 4.5, 10), pierMat);
+        pier.position.set(0, -1.5, pz);
+        g.add(pier);
+      }
+
+      const signTex = this.makeSignTexture('GODAVARI RIVER BRIDGE', 'NANDED · DRIVE SLOW', '#0f172a', '#38bdf8');
+      const sign = new THREE.Mesh(
+        new THREE.BoxGeometry(14, 2.6, 0.4),
+        new THREE.MeshBasicMaterial({ map: signTex })
+      );
+      sign.position.set(0, 6.2, -84);
+      g.add(sign);
+
+      this.group.add(g);
+    }
+  }
+
+  buildIndianRoadDetails(isNight) {
+    const segs = this.driveableSegments.length ? this.driveableSegments : this.roadSegments;
+    if (!segs.length) return;
+
+    // 1. 3D Speed Breakers (yellow & black painted bumps) + Zebra Crossings
+    const breakerCount = Math.min(36, Math.floor(segs.length / 4));
+    const breakerMat = new THREE.MeshStandardMaterial({
+      color: isNight ? 0xb45309 : 0xf59e0b,
+      roughness: 0.7,
+    });
+    const breakerGeo = new THREE.CylinderGeometry(0.28, 0.32, 1, 8);
+    const breakerInst = new THREE.InstancedMesh(breakerGeo, breakerMat, breakerCount);
+    breakerInst.receiveShadow = true;
+    breakerInst.castShadow = true;
+
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < breakerCount; i++) {
+      const seg = segs[(i * 7 + 2) % segs.length];
+      const mx = (seg.x1 + seg.x2) * 0.5;
+      const mz = (seg.z1 + seg.z2) * 0.5;
+      const angle = Math.atan2(seg.x2 - seg.x1, seg.z2 - seg.z1);
+
+      dummy.position.set(mx, this.roadTopY + 0.06, mz);
+      dummy.rotation.set(0, angle, Math.PI / 2);
+      dummy.scale.set(0.45, seg.halfW * 1.85, 1.3);
+      dummy.updateMatrix();
+      breakerInst.setMatrixAt(i, dummy.matrix);
+
+      this.speedBreakers.push({ x: mx, z: mz, radius: seg.halfW });
+    }
+    breakerInst.instanceMatrix.needsUpdate = true;
+    this.group.add(breakerInst);
+
+    // 2. Painted Zebra Crossings near landmarks
+    const zebraPos = [];
+    const zebraNorm = [];
+    const zebraIdx = [];
+    let zVert = 0;
+    for (const lm of this.landmarks) {
+      const snapped = this.snapToNearestRoad(lm.x, lm.z);
+      const y = this.roadTopY + 0.018;
+      for (let s = -3; s <= 3; s++) {
+        const sx = snapped.x + s * 1.4;
+        const sz = snapped.z;
+        zebraPos.push(
+          sx - 0.45, y, sz - 2.6,
+          sx + 0.45, y, sz - 2.6,
+          sx - 0.45, y, sz + 2.6,
+          sx + 0.45, y, sz + 2.6
+        );
+        zebraNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+        zebraIdx.push(zVert, zVert + 1, zVert + 2, zVert + 1, zVert + 3, zVert + 2);
+        zVert += 4;
+      }
+    }
+    if (zebraPos.length) {
+      const zGeo = new THREE.BufferGeometry();
+      zGeo.setAttribute('position', new THREE.Float32BufferAttribute(zebraPos, 3));
+      zGeo.setAttribute('normal', new THREE.Float32BufferAttribute(zebraNorm, 3));
+      zGeo.setIndex(zebraIdx);
+      this.group.add(new THREE.Mesh(zGeo, new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide })));
+    }
+
+    // 3. Patched Asphalt & Potholes on secondary/residential roads
+    const minorSegs = this.roadSegments.filter((s) => !s.isMajor && s.len > 10);
+    const patchCount = Math.min(180, minorSegs.length);
+    if (patchCount > 0) {
+      const patchInst = new THREE.InstancedMesh(
+        new THREE.CircleGeometry(1.1, 10),
+        new THREE.MeshStandardMaterial({ color: isNight ? 0x1e222a : 0x3b4048, roughness: 0.95 }),
+        patchCount
+      );
+      patchInst.receiveShadow = true;
+      for (let i = 0; i < patchCount; i++) {
+        const seg = minorSegs[(i * 5) % minorSegs.length];
+        const t = 0.25 + ((i % 5) * 0.12);
+        const px = seg.x1 + (seg.x2 - seg.x1) * t + ((i % 3) - 1) * 1.4;
+        const pz = seg.z1 + (seg.z2 - seg.z1) * t;
+        dummy.position.set(px, this.roadTopY + 0.006, pz);
+        dummy.rotation.set(-Math.PI / 2, 0, i * 0.9);
+        const sc = 0.65 + (i % 4) * 0.35;
+        dummy.scale.set(sc, sc * 0.75, 1);
+        dummy.updateMatrix();
+        patchInst.setMatrixAt(i, dummy.matrix);
+      }
+      patchInst.instanceMatrix.needsUpdate = true;
+      this.group.add(patchInst);
+    }
+
+    // 4. Stormwater Drains along major road curbs
+    const drainCount = Math.min(120, segs.length);
+    const drainInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.95, 0.03, 0.55),
+      new THREE.MeshStandardMaterial({ color: 0x181a1f, roughness: 0.5, metalness: 0.75 }),
+      drainCount
+    );
+    for (let i = 0; i < drainCount; i++) {
+      const seg = segs[(i * 3) % segs.length];
+      const dx = seg.x2 - seg.x1;
+      const dz = seg.z2 - seg.z1;
+      const nx = -dz / seg.len;
+      const nz = dx / seg.len;
+      const side = i % 2 === 0 ? 1 : -1;
+      const gx = (seg.x1 + seg.x2) * 0.5 + nx * side * (seg.halfW - 0.55);
+      const gz = (seg.z1 + seg.z2) * 0.5 + nz * side * (seg.halfW - 0.55);
+      dummy.position.set(gx, this.roadTopY + 0.01, gz);
+      dummy.rotation.set(0, Math.atan2(dx, dz), 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      drainInst.setMatrixAt(i, dummy.matrix);
+    }
+    drainInst.instanceMatrix.needsUpdate = true;
+    this.group.add(drainInst);
+
+    // 5. Reflective Rain Puddles on asphalt
+    const puddleCount = Math.min(85, segs.length);
+    const puddleInst = new THREE.InstancedMesh(
+      new THREE.CircleGeometry(1.7, 14),
+      new THREE.MeshStandardMaterial({
+        color: isNight ? 0x2a3b4f : 0x5c768d,
+        roughness: 0.05,
+        metalness: 0.82,
+        transparent: true,
+        opacity: 0.52,
+      }),
+      puddleCount
+    );
+    for (let i = 0; i < puddleCount; i++) {
+      const seg = segs[(i * 6 + 1) % segs.length];
+      const t = 0.2 + ((i % 4) * 0.18);
+      const px = seg.x1 + (seg.x2 - seg.x1) * t + ((i % 3) - 1) * 1.8;
+      const pz = seg.z1 + (seg.z2 - seg.z1) * t;
+      dummy.position.set(px, this.roadTopY + 0.012, pz);
+      dummy.rotation.set(-Math.PI / 2, 0, i * 0.7);
+      const sc = 0.75 + (i % 3) * 0.4;
+      dummy.scale.set(sc * 1.25, sc * 0.8, 1);
+      dummy.updateMatrix();
+      puddleInst.setMatrixAt(i, dummy.matrix);
+    }
+    puddleInst.instanceMatrix.needsUpdate = true;
+    this.group.add(puddleInst);
+
+    // 6. Roadside Regulatory & Directional Signboards (Marathi / Hindi / English)
+    const signLabels = [
+      ['वेगमर्यादा 40 · SPEED 40', 'नांदेड वाहतूक पोलीस'],
+      ['पुढे शाळा / रुग्णालय आहे', 'NO HONKING · सावकाश चालवा'],
+      ['गोदावरी घाट · GODAVARI', 'हजूर साहिब मार्ग'],
+      ['रेल्वे स्टेशन · STATION RD', 'नांदेड बस स्थानक'],
+    ];
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, metalness: 0.6 });
+    for (let i = 0; i < Math.min(16, segs.length); i++) {
+      const seg = segs[(i * 9) % segs.length];
+      const dx = seg.x2 - seg.x1;
+      const dz = seg.z2 - seg.z1;
+      const nx = -dz / seg.len;
+      const nz = dx / seg.len;
+      const side = i % 2 === 0 ? 1 : -1;
+      const sx = seg.x1 + dx * 0.35 + nx * side * (seg.halfW + 1.1);
+      const sz = seg.z1 + dz * 0.35 + nz * side * (seg.halfW + 1.1);
+
+      const g = new THREE.Group();
+      g.position.set(sx, 0, sz);
+      g.lookAt(seg.x1 + dx * 0.35, 0, seg.z1 + dz * 0.35);
+
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 3.4, 6), poleMat);
+      pole.position.y = 1.7;
+      pole.castShadow = true;
+      const [t1, t2] = signLabels[i % signLabels.length];
+      const board = new THREE.Mesh(
+        new THREE.BoxGeometry(2.4, 1.0, 0.08),
+        new THREE.MeshBasicMaterial({ map: this.makeSignTexture(t1, t2, '#0f172a', '#f8fafc') })
+      );
+      board.position.y = 3.1;
+      g.add(pole, board);
+      this.group.add(g);
+    }
+
+    // 7. Cast-iron Manhole Covers & Stop Lines
+    const manholeCount = Math.min(75, segs.length);
+    const manholeInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.45, 0.45, 0.03, 12),
+      new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.55, metalness: 0.7 }),
+      manholeCount
+    );
+    for (let i = 0; i < manholeCount; i++) {
+      const seg = segs[(i * 5 + 2) % segs.length];
+      const mx = seg.x1 + (seg.x2 - seg.x1) * 0.45;
+      const mz = seg.z1 + (seg.z2 - seg.z1) * 0.45;
+      dummy.position.set(mx, this.roadTopY + 0.008, mz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      manholeInst.setMatrixAt(i, dummy.matrix);
+    }
+    manholeInst.instanceMatrix.needsUpdate = true;
+    this.group.add(manholeInst);
+
+    // Stop lines near landmarks
+    const stopCount = this.landmarks.length;
+    const stopInst = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(5.5, 0.45),
+      new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide }),
+      stopCount
+    );
+    for (let i = 0; i < stopCount; i++) {
+      const lm = this.landmarks[i];
+      const snapped = this.snapToNearestRoad(lm.x, lm.z);
+      dummy.position.set(snapped.x, this.roadTopY + 0.019, snapped.z - 4.2);
+      dummy.rotation.set(-Math.PI / 2, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      stopInst.setMatrixAt(i, dummy.matrix);
+    }
+    stopInst.instanceMatrix.needsUpdate = true;
+    this.group.add(stopInst);
+  }
+
+  buildUtilityWires() {
+    const segs = this.driveableSegments;
+    if (segs.length < 2) return;
+    const pts = [];
+    for (let i = 0; i < segs.length; i += 6) {
+      const s1 = segs[i];
+      const s2 = segs[Math.min(i + 3, segs.length - 1)];
+      const dx1 = s1.x2 - s1.x1;
+      const dz1 = s1.z2 - s1.z1;
+      const nx1 = -dz1 / s1.len;
+      const nz1 = dx1 / s1.len;
+      const x1 = (s1.x1 + s1.x2) * 0.5 + nx1 * (s1.halfW + 1.0);
+      const z1 = (s1.z1 + s1.z2) * 0.5 + nz1 * (s1.halfW + 1.0);
+
+      const dx2 = s2.x2 - s2.x1;
+      const dz2 = s2.z2 - s2.z1;
+      const nx2 = -dz2 / s2.len;
+      const nz2 = dx2 / s2.len;
+      const x2 = (s2.x1 + s2.x2) * 0.5 + nx2 * (s2.halfW + 1.0);
+      const z2 = (s2.z1 + s2.z2) * 0.5 + nz2 * (s2.halfW + 1.0);
+
+      if (Math.hypot(x2 - x1, z2 - z1) < 95) {
+        pts.push(x1, 5.8, z1, x2, 5.8, z2);
+      }
+    }
+    if (pts.length) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      this.group.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x1e293b, transparent: true, opacity: 0.65 })));
+    }
+  }
+
+  createBuildingTexture(isNight, style = 'concrete') {
     const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 128;
+    c.width = 256;
+    c.height = 256;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, 128, 128);
+
+    if (style === 'brick') {
+      ctx.fillStyle = isNight ? '#4a2c26' : '#a45a49';
+      ctx.fillRect(0, 0, 256, 256);
+      // Brick courses
+      ctx.strokeStyle = 'rgba(235, 220, 200, 0.16)';
+      ctx.lineWidth = 1;
+      for (let y = 0; y < 256; y += 8) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(256, y);
+        ctx.stroke();
+      }
+    } else if (style === 'glass') {
+      ctx.fillStyle = isNight ? '#1c2a3a' : '#4a6b82';
+      ctx.fillRect(0, 0, 256, 256);
+      // Mullion grid
+      ctx.strokeStyle = isNight ? '#0f172a' : '#cbd5e1';
+      ctx.lineWidth = 3;
+      for (let x = 0; x <= 256; x += 32) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, 256);
+        ctx.stroke();
+      }
+      for (let y = 0; y <= 256; y += 32) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(256, y);
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 650; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.04)';
+        ctx.fillRect(Math.random() * 256, Math.random() * 256, 4, 4);
+      }
+    }
+
+    // Horizontal floor slab bands
+    ctx.fillStyle = 'rgba(0,0,0,0.16)';
+    for (let r = 0; r < 4; r++) {
+      ctx.fillRect(0, r * 64, 256, 4);
+    }
+
+    // Windows, balconies, and ground-floor shop shutters / entrances
     for (let r = 0; r < 4; r++) {
       for (let col = 0; col < 4; col++) {
-        const lit = isNight ? Math.random() > 0.4 : true;
-        ctx.fillStyle = isNight ? (lit ? '#ffd166' : '#1b2230') : '#4a5d73';
-        ctx.fillRect(10 + col * 29, 10 + r * 29, 18, 18);
+        const wx = 16 + col * 60;
+        const wy = 14 + r * 64;
+        if (r === 3) {
+          if (col === 1) {
+            // Ground-floor building entrance doorway
+            ctx.fillStyle = isNight ? '#fbbf24' : '#1f2937';
+            ctx.fillRect(wx, wy - 2, 32, 50);
+            ctx.fillStyle = 'rgba(255,255,255,0.22)';
+            ctx.fillRect(wx + 4, wy + 4, 24, 22);
+          } else {
+            // Ground-floor shop shutter
+            ctx.fillStyle = isNight ? '#1e2430' : '#4b5563';
+            ctx.fillRect(wx - 2, wy + 2, 36, 44);
+            ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+            ctx.lineWidth = 1;
+            for (let s = 6; s < 44; s += 6) {
+              ctx.beginPath();
+              ctx.moveTo(wx - 2, wy + s);
+              ctx.lineTo(wx + 34, wy + s);
+              ctx.stroke();
+            }
+          }
+        } else if (style !== 'glass') {
+          ctx.fillStyle = 'rgba(0,0,0,0.36)';
+          ctx.fillRect(wx - 3, wy - 3, 38, 40);
+          const lit = isNight ? Math.random() > 0.38 : true;
+          ctx.fillStyle = isNight ? (lit ? '#ffd166' : '#141a26') : '#364d63';
+          ctx.fillRect(wx, wy, 32, 34);
+          ctx.fillStyle = 'rgba(255,255,255,0.28)';
+          ctx.fillRect(wx - 4, wy + 34, 40, 4);
+        }
       }
     }
     return new THREE.CanvasTexture(c);
@@ -625,31 +1461,174 @@ export class NandedWorld {
 
   buildBuildings(buildings, isNight) {
     if (!buildings.length) return;
-    const maxCount = Math.min(buildings.length, 12000);
+
+    const valid = [];
+    for (let i = 0; i < buildings.length && valid.length < 11000; i++) {
+      const b = buildings[i];
+      if (!this.isOverlappingRoad(b[0], b[1], Math.max(b[2], b[3]) * 0.45)) {
+        valid.push(b);
+      }
+    }
+    if (!valid.length) return;
+
+    // Partition buildings into Concrete, Brick, and Glass-Commercial
+    const groups = { concrete: [], brick: [], glass: [] };
+    for (let i = 0; i < valid.length; i++) {
+      const b = valid[i];
+      if (b[4] > 14 && i % 4 === 0) groups.glass.push(b);
+      else if (i % 3 === 0) groups.brick.push(b);
+      else groups.concrete.push(b);
+    }
+
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-    const mat = new THREE.MeshLambertMaterial({
-      color: 0xffffff,
-      map: this.createBuildingTexture(isNight),
-    });
-    const inst = new THREE.InstancedMesh(boxGeo, mat, maxCount);
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
-    const paletteDay = [0xf2e8cf, 0xe9c46a, 0xf4a261, 0xd9dcd6, 0xe6ccb2, 0xcbd5e1];
-    const paletteNight = [0x3d405b, 0x4a4e69, 0x2b2d42, 0x35394c];
-    const pal = isNight ? paletteNight : paletteDay;
+
+    const palCommercial = isNight ? [0x3d405b, 0x4a4e69] : [0xd9cbb8, 0xd4b483, 0xc9b8a3];
+    const palResidential = isNight ? [0x2b2d42, 0x35394c] : [0xe5dccb, 0xd6d3cd, 0xcbd5e1];
+    const palOld = isNight ? [0x3a322d, 0x2d2a32] : [0xd6be9f, 0xe2d5c1];
+
+    const styleMats = {
+      concrete: new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: this.createBuildingTexture(isNight, 'concrete'),
+        roughness: 0.86,
+        metalness: 0.04,
+      }),
+      brick: new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: this.createBuildingTexture(isNight, 'brick'),
+        roughness: 0.9,
+        metalness: 0.02,
+      }),
+      glass: new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: this.createBuildingTexture(isNight, 'glass'),
+        roughness: 0.18,
+        metalness: 0.65,
+      }),
+    };
+
+    const labelsByStyle = {
+      concrete: ['Residential Apartment', 'Civic / Office Block', 'Mixed-Use Building'],
+      brick: ['Brick Residence', 'Old Nanded House', 'Neighborhood Workshop'],
+      glass: ['Commercial Complex', 'Retail & Hotel Plaza', 'Business Center'],
+    };
+
+    for (const style of ['concrete', 'brick', 'glass']) {
+      const list = groups[style];
+      if (!list.length) continue;
+      const inst = new THREE.InstancedMesh(boxGeo, styleMats[style], list.length);
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+
+      for (let i = 0; i < list.length; i++) {
+        const [cx, cz, w, d, h] = list[i];
+        dummy.position.set(cx, h / 2, cz);
+        dummy.scale.set(w, h, d);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+
+        if (style === 'concrete') {
+          const pal = cz > 900 ? palOld : cz < -700 ? palResidential : palCommercial;
+          color.setHex(pal[i % pal.length]);
+          inst.setColorAt(i, color);
+        }
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      this.group.add(inst);
+
+      // Register for click-to-inspect
+      this.buildingPickables.push({
+        mesh: inst,
+        list,
+        style,
+        labels: labelsByStyle[style],
+      });
+    }
+
+    // 3D Rooftop Parapets, Balconies, Water Tanks, AC Outdoor Units & Compound Walls
+    const maxCount = valid.length;
+    const roofCount = Math.min(maxCount, 3000);
+    const roofInst = new THREE.InstancedMesh(
+      boxGeo,
+      new THREE.MeshStandardMaterial({ color: isNight ? 0x2b2d42 : 0xcbc4b8, roughness: 0.9 }),
+      roofCount
+    );
+    roofInst.castShadow = true;
+
+    const tankCount = Math.min(maxCount, 2000);
+    const tankInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.65, 0.65, 1.3, 10),
+      new THREE.MeshStandardMaterial({ color: 0x1a1d24, roughness: 0.6 }),
+      tankCount
+    );
+    tankInst.castShadow = true;
+
+    const acCount = Math.min(maxCount, 1800);
+    const acInst = new THREE.InstancedMesh(
+      boxGeo,
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5, metalness: 0.3 }),
+      acCount
+    );
+
+    const balconyCount = Math.min(maxCount, 1600);
+    const balconyInst = new THREE.InstancedMesh(
+      boxGeo,
+      new THREE.MeshStandardMaterial({ color: isNight ? 0x334155 : 0xb8b0a2, roughness: 0.85 }),
+      balconyCount
+    );
+    balconyInst.castShadow = true;
+
+    const wallCount = Math.min(maxCount, 1000);
+    const wallInst = new THREE.InstancedMesh(
+      boxGeo,
+      new THREE.MeshStandardMaterial({ color: isNight ? 0x333745 : 0xc7bfb0, roughness: 0.92 }),
+      wallCount
+    );
+    wallInst.receiveShadow = true;
 
     for (let i = 0; i < maxCount; i++) {
-      const [cx, cz, w, d, h] = buildings[i];
-      dummy.position.set(cx, h / 2, cz);
-      dummy.scale.set(w, h, d);
-      dummy.updateMatrix();
-      inst.setMatrixAt(i, dummy.matrix);
-      color.setHex(pal[i % pal.length]);
-      inst.setColorAt(i, color);
+      const [cx, cz, w, d, h] = valid[i];
+      if (i < roofCount) {
+        dummy.position.set(cx, h + 0.35, cz);
+        dummy.scale.set(w * 0.94, 0.7, d * 0.94);
+        dummy.updateMatrix();
+        roofInst.setMatrixAt(i, dummy.matrix);
+      }
+      if (i < tankCount) {
+        dummy.position.set(cx + w * 0.18, h + 1.3, cz - d * 0.18);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        tankInst.setMatrixAt(i, dummy.matrix);
+      }
+      if (i < acCount) {
+        dummy.position.set(cx - w * 0.22, h + 0.95, cz + d * 0.2);
+        dummy.scale.set(0.9, 0.65, 0.55);
+        dummy.updateMatrix();
+        acInst.setMatrixAt(i, dummy.matrix);
+      }
+      if (i < balconyCount && h > 7) {
+        dummy.position.set(cx, h * 0.58, cz + d * 0.5 + 0.55);
+        dummy.scale.set(w * 0.55, 0.85, 1.1);
+        dummy.updateMatrix();
+        balconyInst.setMatrixAt(i, dummy.matrix);
+      }
+      if (i < wallCount) {
+        dummy.position.set(cx, 0.65, cz);
+        dummy.scale.set(w + 2.6, 1.3, d + 2.6);
+        dummy.updateMatrix();
+        wallInst.setMatrixAt(i, dummy.matrix);
+      }
     }
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    this.group.add(inst);
+    roofInst.instanceMatrix.needsUpdate = true;
+    tankInst.instanceMatrix.needsUpdate = true;
+    acInst.instanceMatrix.needsUpdate = true;
+    balconyInst.instanceMatrix.needsUpdate = true;
+    wallInst.instanceMatrix.needsUpdate = true;
+    this.group.add(roofInst, tankInst, acInst, balconyInst, wallInst);
   }
 
   buildRoadLamps(isNight) {
@@ -672,12 +1651,27 @@ export class NandedWorld {
     }
 
     const poleGeo = new THREE.CylinderGeometry(0.14, 0.2, 6.2, 6);
-    const poleMat = new THREE.MeshLambertMaterial({ color: 0x2b2d42 });
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x2b2d42, roughness: 0.5, metalness: 0.5 });
     const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, lampPositions.length);
+    poleInst.castShadow = true;
 
     const bulbGeo = new THREE.BoxGeometry(0.7, 0.28, 1.3);
     const bulbMat = new THREE.MeshBasicMaterial({ color: isNight ? 0xffe066 : 0xfff3bf });
     const bulbInst = new THREE.InstancedMesh(bulbGeo, bulbMat, lampPositions.length);
+
+    let poolInst = null;
+    if (isNight) {
+      poolInst = new THREE.InstancedMesh(
+        new THREE.CircleGeometry(6.5, 16),
+        new THREE.MeshBasicMaterial({
+          color: 0xffd166,
+          transparent: true,
+          opacity: 0.14,
+          depthWrite: false,
+        }),
+        lampPositions.length
+      );
+    }
 
     const dummy = new THREE.Object3D();
     lampPositions.forEach((lp, idx) => {
@@ -690,10 +1684,21 @@ export class NandedWorld {
       dummy.position.set(lp.x + Math.sin(lp.angle) * 0.7, 6.1, lp.z + Math.cos(lp.angle) * 0.7);
       dummy.updateMatrix();
       bulbInst.setMatrixAt(idx, dummy.matrix);
+
+      if (poolInst) {
+        dummy.position.set(lp.x + Math.sin(lp.angle) * 1.4, this.roadTopY + 0.02, lp.z + Math.cos(lp.angle) * 1.4);
+        dummy.rotation.set(-Math.PI / 2, 0, 0);
+        dummy.updateMatrix();
+        poolInst.setMatrixAt(idx, dummy.matrix);
+      }
     });
     poleInst.instanceMatrix.needsUpdate = true;
     bulbInst.instanceMatrix.needsUpdate = true;
     this.group.add(poleInst, bulbInst);
+    if (poolInst) {
+      poolInst.instanceMatrix.needsUpdate = true;
+      this.group.add(poolInst);
+    }
   }
 
   buildTrafficSignals() {
@@ -726,7 +1731,19 @@ export class NandedWorld {
       const gLight = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), greenMat);
       gLight.position.set(0, 4.55, 0.42);
 
-      g.add(pole, box, rLight, yLight, gLight);
+      // Live digital countdown board
+      const cdCanvas = document.createElement('canvas');
+      cdCanvas.width = 64;
+      cdCanvas.height = 64;
+      const cdCtx = cdCanvas.getContext('2d');
+      const cdTex = new THREE.CanvasTexture(cdCanvas);
+      const cdBoard = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.85, 0.85),
+        new THREE.MeshBasicMaterial({ map: cdTex })
+      );
+      cdBoard.position.set(0, 6.75, 0.42);
+
+      g.add(pole, box, rLight, yLight, gLight, cdBoard);
       this.group.add(g);
 
       this.trafficSignals.push({
@@ -735,9 +1752,79 @@ export class NandedWorld {
         redMat,
         yellowMat,
         greenMat,
+        cdCtx,
+        cdTex,
+        lastSec: -1,
         phaseOffset: i * 3.1,
         state: 'green',
       });
+    }
+  }
+
+  buildRespectZones() {
+    const quietIds = ['hazur_sahib', 'kaleshwar_mandir', 'nagina_ghat'];
+    for (const id of quietIds) {
+      const lm = this.landmarks.find((l) => l.id === id);
+      if (lm) {
+        this.respectZones.push({ x: lm.x, z: lm.z, radius: 58, name: lm.name });
+      }
+    }
+    for (const st of STATUES) {
+      const lm = this.landmarks.find((l) => l.id === st.landmarkId);
+      if (lm) {
+        const snapped = this.snapToNearestRoad(lm.x, lm.z);
+        this.respectZones.push({ x: snapped.x + 12, z: snapped.z + 12, radius: 34, name: st.name });
+      }
+    }
+  }
+
+  isInRespectZone(x, z) {
+    for (const rz of this.respectZones) {
+      if (Math.hypot(x - rz.x, z - rz.z) < rz.radius) {
+        return rz;
+      }
+    }
+    return null;
+  }
+
+  buildLiveHoardings() {
+    const slides = [
+      { title: 'नांदेड फेस्टिव्हल · शुभ शुभेच्छा', sub: 'MH-26 RIDER · MARATHWADA', bg: '#1e1b4b', fg: '#fbbf24' },
+      { title: 'MH-26 · WEAR HELMET ALWAYS', sub: 'RIDE SAFE ON GODAVARI BRIDGES', bg: '#064e3b', fg: '#34d399' },
+      { title: 'NANDED WEATHER · MONSOON READY', sub: 'CHECK TIRES & SLOW ON WET ROADS', bg: '#0f172a', fg: '#38bdf8' },
+      { title: 'वजीराबाद स्पेशल चहा · ₹10', sub: 'ताजा बन मस्का आणि गरम चहा', bg: '#451a03', fg: '#fcd34d' },
+    ];
+
+    const commercialIds = ['vazirabad', 'railway_station', 'old_mondha', 'bus_stand', 'anand_nagar'];
+    for (let i = 0; i < commercialIds.length; i++) {
+      const lm = this.landmarks.find((l) => l.id === commercialIds[i]);
+      if (!lm) continue;
+      const snapped = this.snapToNearestRoad(lm.x + 22, lm.z - 18);
+      if (this.isInRespectZone(snapped.x, snapped.z)) continue;
+
+      const g = new THREE.Group();
+      g.position.set(snapped.x + 8, 0, snapped.z + 8);
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.42, 8.5, 8),
+        new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6 })
+      );
+      pole.position.y = 4.25;
+      pole.castShadow = true;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 192;
+      const ctx = canvas.getContext('2d');
+      const tex = new THREE.CanvasTexture(canvas);
+      const board = new THREE.Mesh(
+        new THREE.BoxGeometry(11.5, 4.4, 0.45),
+        new THREE.MeshBasicMaterial({ map: tex })
+      );
+      board.position.y = 9.2;
+      g.add(pole, board);
+      this.group.add(g);
+
+      this.liveHoardings.push({ ctx, tex, slides, currentSlide: -1, offset: i });
     }
   }
 
@@ -1050,6 +2137,10 @@ export class NandedWorld {
   }
 
   update(dt, now) {
+    if (this.waterTex) {
+      this.waterTex.offset.x += dt * 0.035;
+    }
+
     for (const p of this.pickups) {
       if (p.respawnAt > 0 && now >= p.respawnAt) {
         p.respawnAt = 0;
@@ -1070,25 +2161,67 @@ export class NandedWorld {
       }
     }
 
-    // Cycle Traffic Signals (Green 7s -> Yellow 2s -> Red 6s)
+    // Cycle Traffic Signals (Green 7s -> Yellow 2s -> Red 6s) + live countdowns
     const sec = now * 0.001;
     for (const sig of this.trafficSignals) {
       const cyc = (sec + sig.phaseOffset) % 15;
+      let rem = 0;
+      let col = '#00ff66';
       if (cyc < 7) {
         sig.state = 'green';
+        rem = Math.ceil(7 - cyc);
+        col = '#00ff66';
         sig.redMat.color.setHex(0x330000);
         sig.yellowMat.color.setHex(0x332200);
         sig.greenMat.color.setHex(0x00ff66);
       } else if (cyc < 9) {
         sig.state = 'yellow';
+        rem = Math.ceil(9 - cyc);
+        col = '#ffbe0b';
         sig.redMat.color.setHex(0x330000);
         sig.yellowMat.color.setHex(0xffbe0b);
         sig.greenMat.color.setHex(0x003311);
       } else {
         sig.state = 'red';
+        rem = Math.ceil(15 - cyc);
+        col = '#ff2244';
         sig.redMat.color.setHex(0xff2244);
         sig.yellowMat.color.setHex(0x332200);
         sig.greenMat.color.setHex(0x003311);
+      }
+      if (sig.cdCtx && sig.lastSec !== rem) {
+        sig.lastSec = rem;
+        sig.cdCtx.fillStyle = '#090d16';
+        sig.cdCtx.fillRect(0, 0, 64, 64);
+        sig.cdCtx.fillStyle = col;
+        sig.cdCtx.font = 'bold 36px monospace';
+        sig.cdCtx.textAlign = 'center';
+        sig.cdCtx.textBaseline = 'middle';
+        sig.cdCtx.fillText(String(rem).padStart(2, '0'), 32, 34);
+        sig.cdTex.needsUpdate = true;
+      }
+    }
+
+    // Cycle Live Digital Hoardings every 5 seconds
+    const slideTick = Math.floor(sec / 5);
+    for (const h of this.liveHoardings) {
+      const idx = (slideTick + h.offset) % h.slides.length;
+      if (idx !== h.currentSlide) {
+        h.currentSlide = idx;
+        const s = h.slides[idx];
+        h.ctx.fillStyle = s.bg;
+        h.ctx.fillRect(0, 0, 512, 192);
+        h.ctx.strokeStyle = s.fg;
+        h.ctx.lineWidth = 8;
+        h.ctx.strokeRect(4, 4, 504, 184);
+        h.ctx.fillStyle = '#ffffff';
+        h.ctx.font = 'bold 30px sans-serif';
+        h.ctx.textAlign = 'center';
+        h.ctx.fillText(s.title, 256, 78);
+        h.ctx.fillStyle = s.fg;
+        h.ctx.font = 'bold 22px sans-serif';
+        h.ctx.fillText(s.sub, 256, 134);
+        h.tex.needsUpdate = true;
       }
     }
 
@@ -1105,25 +2238,8 @@ export class NandedWorld {
       tr.mesh.position.set(nx, 0.15, nz);
     }
 
-    for (const v of this.traffic) {
-      if (!v.seg) continue;
-      v.t += (v.dir * v.speed * dt) / v.seg.len;
-      if (v.t >= 1) {
-        v.t = 1;
-        v.dir = -1;
-      } else if (v.t <= 0) {
-        v.t = 0;
-        v.dir = 1;
-      }
-
-      const nx = v.seg.x1 + (v.seg.x2 - v.seg.x1) * v.t;
-      const nz = v.seg.z1 + (v.seg.z2 - v.seg.z1) * v.t;
-      const tx = v.dir > 0 ? v.seg.x2 : v.seg.x1;
-      const tz = v.dir > 0 ? v.seg.z2 : v.seg.z1;
-      v.mesh.lookAt(tx, 0, tz);
-      v.mesh.position.set(nx, this.roadTopY, nz);
-      v.x = nx;
-      v.z = nz;
+    if (this.trafficManager) {
+      this.trafficManager.update(dt, now);
     }
   }
 
