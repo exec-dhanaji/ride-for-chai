@@ -1,0 +1,168 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+// Bounding box covering Anand Nagar, Shrinagar, Baba Nagar, Vazirabad,
+// Nanded Railway Station, Old Mondha, Hazur Sahib, Godavari River, and Degloor Naka.
+const BBOX = {
+  south: 19.132,
+  west: 77.288,
+  north: 19.185,
+  east: 77.338,
+};
+
+const CENTER_LAT = (BBOX.south + BBOX.north) / 2;
+const CENTER_LON = (BBOX.west + BBOX.east) / 2;
+const METERS_PER_DEG_LAT = 111320;
+const METERS_PER_DEG_LON = 111320 * Math.cos((CENTER_LAT * Math.PI) / 180);
+
+function latLonToXZ(lat, lon) {
+  const x = (lon - CENTER_LON) * METERS_PER_DEG_LON;
+  const z = -(lat - CENTER_LAT) * METERS_PER_DEG_LAT;
+  return [Math.round(x * 10) / 10, Math.round(z * 10) / 10];
+}
+
+const LANDMARKS = [
+  { id: 'anand_nagar', name: 'Anand Nagar', lat: 19.1765, lon: 77.3165, color: '#ffbe0b', type: 'zone' },
+  { id: 'shrinagar', name: 'Shrinagar', lat: 19.1755, lon: 77.3025, color: '#fb5607', type: 'zone' },
+  { id: 'baba_nagar', name: 'Baba Nagar', lat: 19.1695, lon: 77.3065, color: '#ff006e', type: 'zone' },
+  { id: 'vazirabad', name: 'Vazirabad', lat: 19.1585, lon: 77.3110, color: '#8338ec', type: 'zone' },
+  { id: 'railway_station', name: 'Nanded Railway Station', lat: 19.1605, lon: 77.3175, color: '#3a86ff', type: 'station' },
+  { id: 'old_mondha', name: 'Old Mondha', lat: 19.1510, lon: 77.3185, color: '#06d6a0', type: 'market' },
+  { id: 'hazur_sahib', name: 'Hazur Sahib', lat: 19.1475, lon: 77.3198, color: '#ffd166', type: 'temple' },
+  { id: 'degloor_naka', name: 'Degloor Naka', lat: 19.1385, lon: 77.3170, color: '#ef476f', type: 'gate' },
+  { id: 'iti_corner', name: 'ITI Corner', lat: 19.1665, lon: 77.3145, color: '#118ab2', type: 'chowk' },
+  { id: 'shivaji_nagar', name: 'Shivaji Nagar', lat: 19.1640, lon: 77.3055, color: '#073b4c', type: 'zone' },
+];
+
+const query = `
+[out:json][timeout:60];
+(
+  way["highway"~"^(primary|secondary|tertiary|residential|unclassified|trunk)$"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+  way["waterway"="riverbank"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+  way["natural"="water"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+  way["building"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+);
+out body;
+>;
+out skel qt;
+`;
+
+async function fetchOSM() {
+  const endpoints = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter',
+  ];
+  console.log('Fetching Nanded OpenStreetMap data from Overpass API...');
+  let res;
+  for (const url of endpoints) {
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Accept': 'application/json',
+          'User-Agent': 'RideForChai-NandedMapBuilder/1.0',
+        },
+        body: `data=${encodeURIComponent(query)}`,
+      });
+      if (res.ok) break;
+      console.warn(`${url} returned ${res.status}, trying next...`);
+    } catch (e) {
+      console.warn(`${url} failed: ${e.message}`);
+    }
+  }
+
+  if (!res || !res.ok) {
+    throw new Error(`Overpass API returned ${res?.status} ${res?.statusText}`);
+  }
+
+  const data = await res.json();
+  const nodes = new Map();
+  for (const el of data.elements) {
+    if (el.type === 'node') {
+      nodes.set(el.id, latLonToXZ(el.lat, el.lon));
+    }
+  }
+
+  const roads = [];
+  const buildings = [];
+  const water = [];
+
+  for (const el of data.elements) {
+    if (el.type !== 'way' || !el.nodes || el.nodes.length < 2) continue;
+    const pts = el.nodes.map((id) => nodes.get(id)).filter(Boolean);
+    if (pts.length < 2) continue;
+
+    if (el.tags?.highway) {
+      const hw = el.tags.highway;
+      const width =
+        hw === 'trunk' || hw === 'primary' ? 16 :
+        hw === 'secondary' ? 13 :
+        hw === 'tertiary' ? 11 : 8;
+      roads.push({
+        name: el.tags.name || '',
+        kind: hw,
+        width,
+        points: pts,
+      });
+    } else if (el.tags?.waterway || el.tags?.natural === 'water') {
+      water.push({ points: pts });
+    } else if (el.tags?.building && pts.length >= 3) {
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const [x, z] of pts) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+      }
+      const w = Math.max(4, Math.min(45, maxX - minX));
+      const d = Math.max(4, Math.min(45, maxZ - minZ));
+      const cx = (minX + maxX) / 2;
+      const cz = (minZ + maxZ) / 2;
+      const levels = Number(el.tags['building:levels']) || 0;
+      const h = levels > 0 ? levels * 3.4 : 6 + ((el.id % 5) * 2.5);
+      buildings.push([
+        Math.round(cx * 10) / 10,
+        Math.round(cz * 10) / 10,
+        Math.round(w * 10) / 10,
+        Math.round(d * 10) / 10,
+        Math.round(h * 10) / 10,
+      ]);
+    }
+  }
+
+  const landmarks = LANDMARKS.map((lm) => {
+    const [x, z] = latLonToXZ(lm.lat, lm.lon);
+    return { ...lm, x, z };
+  });
+
+  const out = {
+    meta: {
+      city: 'Nanded',
+      source: 'OpenStreetMap',
+      center: { lat: CENTER_LAT, lon: CENTER_LON },
+      boundsMeters: {
+        minX: Math.round((BBOX.west - CENTER_LON) * METERS_PER_DEG_LON),
+        maxX: Math.round((BBOX.east - CENTER_LON) * METERS_PER_DEG_LON),
+        minZ: Math.round(-(BBOX.north - CENTER_LAT) * METERS_PER_DEG_LAT),
+        maxZ: Math.round(-(BBOX.south - CENTER_LAT) * METERS_PER_DEG_LAT),
+      },
+      roadCount: roads.length,
+      buildingCount: buildings.length,
+    },
+    landmarks,
+    roads,
+    buildings,
+    water,
+  };
+
+  const outPath = path.resolve('public/data/nanded-map.json');
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, JSON.stringify(out));
+  console.log(`Saved Nanded map: ${roads.length} roads, ${buildings.length} buildings -> ${outPath}`);
+}
+
+fetchOSM().catch((err) => {
+  console.error('Failed to fetch OSM data:', err.message);
+  process.exit(1);
+});

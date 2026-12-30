@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Ride for Chai — Nanded City 3D</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="game-canvas"></canvas>
+
+    <!-- In-Game HUD -->
+    <div id="hud" class="hidden">
+      <div class="hud-top-left">
+        <div class="zone-pill" id="zone-badge">NANDED · VAZIRABAD</div>
+        <div class="speed-pill" id="speed-badge">0 km/h</div>
+      </div>
+
+      <div class="hud-top-center">
+        <div id="alert-banner" class="alert-banner hidden"></div>
+      </div>
+
+      <div class="hud-top-right">
+        <div class="objective-card">
+          <div class="obj-title" id="obj-title">FIND THE CHAI PARCEL</div>
+          <div class="obj-row"><span>Parcel:</span> <strong id="parcel-dist">-- m</strong></div>
+          <div class="obj-row"><span>Drop-off:</span> <strong id="dropoff-dist">-- m</strong></div>
+          <div class="obj-row"><span>Timer:</span> <strong id="match-timer">00:00</strong></div>
+          <div class="obj-row"><span>Score / Hold:</span> <strong id="player-score">0</strong></div>
+        </div>
+      </div>
+
+      <div class="hud-bottom-left">
+        <div class="controls-hint">
+          <span><b>WASD/Arrows</b> Drive</span>
+          <span><b>Shift</b> Drift</span>
+          <span><b>Space</b> Hit / Throw</span>
+          <span><b>C</b> Camera</span>
+          <span><b>M</b> Mute</span>
+          <span><b>P</b> Menu</span>
+        </div>
+        <div id="powerup-pill" class="powerup-pill hidden">NO ITEM</div>
+      </div>
+
+      <div class="hud-bottom-right">
+        <canvas id="minimap" width="180" height="180"></canvas>
+      </div>
+
+      <!-- Mobile Touch Controls -->
+      <div class="mobile-controls" id="mobile-controls">
+        <div class="touch-left">
+          <button id="btn-left" class="touch-btn">◀</button>
+          <button id="btn-right" class="touch-btn">▶</button>
+        </div>
+        <div class="touch-right">
+          <button id="btn-action" class="touch-btn accent">HIT</button>
+          <button id="btn-gas" class="touch-btn primary">GO</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Menu / Garage Overlay -->
+    <div id="menu-overlay" class="menu-overlay">
+      <div class="menu-panel">
+        <div class="title-header">
+          <div class="badge-row">
+            <span class="city-tag">MH-26 · NANDED CITY</span>
+            <span class="team-tag" id="team-credit">Created by Your Team</span>
+          </div>
+          <h1 id="game-title">RIDE FOR CHAI</h1>
+          <p class="subtitle">Anand Nagar • Shrinagar • Baba Nagar • Vazirabad • Railway Station • Old Mondha • Degloor Naka</p>
+        </div>
+
+        <div class="menu-grid">
+          <div class="menu-section">
+            <h2>1. CHOOSE RIDER (YOUR & FRIENDS' FACES)</h2>
+            <div id="rider-grid" class="rider-grid"></div>
+          </div>
+
+          <div class="menu-section">
+            <h2>2. MATCH SETTINGS</h2>
+            <div class="settings-list">
+              <label class="setting-item">
+                <span>Game Mode</span>
+                <select id="mode-select">
+                  <option value="race">Parcel Race (First to Drop-off)</option>
+                  <option value="deathmatch">Chai Brawl (3 Min Hold Timer)</option>
+                </select>
+              </label>
+              <label class="setting-item">
+                <span>Starting Area</span>
+                <select id="spawn-select">
+                  <option value="vazirabad">Vazirabad</option>
+                  <option value="anand_nagar">Anand Nagar</option>
+                  <option value="shrinagar">Shrinagar</option>
+                  <option value="baba_nagar">Baba Nagar</option>
+                  <option value="railway_station">Nanded Railway Station</option>
+                  <option value="old_mondha">Old Mondha</option>
+                  <option value="degloor_naka">Degloor Naka</option>
+                </select>
+              </label>
+              <label class="setting-item">
+                <span>Time of Day</span>
+                <select id="time-select">
+                  <option value="day">Nanded Day</option>
+                  <option value="night">Nanded Night</option>
+                </select>
+              </label>
+              <label class="setting-item">
+                <span>AI Rivals</span>
+                <select id="rivals-select">
+                  <option value="3">3 Rivals</option>
+                  <option value="5" selected>5 Rivals</option>
+                  <option value="7">7 Rivals</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="customizer-box">
+              <h3>CUSTOMIZE FACES, 3D MODELS & AUDIOS</h3>
+              <p class="small-note">Upload a face photo or <code>.glb</code> head for the selected rider, or load your friends' voice clips right here!</p>
+              <div class="custom-actions">
+                <label class="btn secondary file-btn">
+                  Upload Face Photo / .GLB
+                  <input type="file" id="face-upload" accept="image/*,.glb,.gltf" hidden />
+                </label>
+                <button id="open-audio-btn" class="btn secondary" type="button">Custom Audio Mixer</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="menu-footer">
+          <button id="start-btn" class="btn primary big">START RIDE IN NANDED</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Custom Audio Mixer Modal -->
+    <div id="audio-modal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>CUSTOM VOICE & AUDIO MIXER</h2>
+          <button id="close-audio-btn" class="btn small">✕</button>
+        </div>
+        <p class="small-note">Drop in your own <code>.mp3</code> or <code>.wav</code> clips (1–6s) for any event. They play live in-game!</p>
+        <div id="audio-events-list" class="audio-events-list"></div>
+      </div>
+    </div>
+
+    <!-- End of Match Modal -->
+    <div id="gameover-modal" class="modal-backdrop hidden">
+      <div class="modal-card center">
+        <h2 id="gameover-title">CHAI DELIVERED!</h2>
+        <p id="gameover-desc"></p>
+        <div class="custom-actions">
+          <button id="play-again-btn" class="btn primary">RIDE AGAIN</button>
+          <button id="back-menu-btn" class="btn secondary">BACK TO GARAGE</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

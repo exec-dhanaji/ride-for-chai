@@ -1,0 +1,82 @@
+export const GAME_CONFIG = {
+  title: 'RIDE FOR CHAI',
+  // Change this to your team's name!
+  teamName: 'Created by Your Team',
+  city: 'Nanded (MH-26)',
+
+  // Riders: swap faceUrl with your own images in public/assets/faces/
+  // or glbUrl with a 3D head/character .glb in public/assets/models/
+  riders: [
+    {
+      id: 'rider1',
+      name: 'Chai Bhai',
+      brand: 'MH-26 EXPRESS',
+      color: '#ffbe0b',
+      accent: '#fb5607',
+      faceUrl: '',
+      glbUrl: '',
+      initials: 'CB',
+    },
+    {
+      id: 'rider2',
+      name: 'Vazirabad King',
+      brand: 'CHAI CHASKA',
+      color: '#3a86ff',
+      accent: '#8338ec',
+      faceUrl: '',
+      glbUrl: '',
+      initials: 'VK',
+    },
+    {
+      id: 'rider3',
+      name: 'Mondha Don',
+      brand: 'TAPRI TURBO',
+      color: '#06d6a0',
+      accent: '#118ab2',
+      faceUrl: '',
+      glbUrl: '',
+      initials: 'MD',
+    },
+    {
+      id: 'rider4',
+      name: 'Station Rocket',
+      brand: 'GARAM KETTLE',
+      color: '#ff006e',
+      accent: '#ffbe0b',
+      faceUrl: '',
+      glbUrl: '',
+      initials: 'SR',
+    },
+    {
+      id: 'rider5',
+      name: 'Anand Drift',
+      brand: 'ADRAK RUSH',
+      color: '#fb5607',
+      accent: '#ffd166',
+      faceUrl: '',
+      glbUrl: '',
+      initials: 'AD',
+    },
+    {
+      id: 'rider6',
+      name: 'Degloor Naka Boss',
+      brand: 'MASALA JET',
+      color: '#8338ec',
+      accent: '#06d6a0',
+      faceUrl: '',
+      glbUrl: '',
+      initials: 'DB',
+    },
+  ],
+
+  audioEvents: [
+    { id: 'intro', label: 'Race Start / Intro', defaultFile: '/assets/audio/intro.mp3' },
+    { id: 'carry', label: 'Picked Up Chai Parcel', defaultFile: '/assets/audio/carry.mp3' },
+    { id: 'snatch', label: 'Stole Parcel From Rival', defaultFile: '/assets/audio/snatch.mp3' },
+    { id: 'boost', label: 'Garam Chai Boost', defaultFile: '/assets/audio/boost.mp3' },
+    { id: 'hit', label: 'Hit / Smacked Rival', defaultFile: '/assets/audio/hit.mp3' },
+    { id: 'fallen', label: 'Knocked Off / Crashed', defaultFile: '/assets/audio/fallen.mp3' },
+    { id: 'won', label: 'Delivered & Won!', defaultFile: '/assets/audio/won.mp3' },
+    { id: 'lost', label: 'Lost Match', defaultFile: '/assets/audio/lost.mp3' },
+  ],
+};
