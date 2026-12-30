@@ -46,12 +46,15 @@ export class NandedWorld {
 
     this.landmarks = [];
     this.roads = [];
+    this.railways = [];
     this.roadSegments = [];
     this.driveableSegments = [];
     this.trafficSignals = [];
     this.pickups = [];
     this.traffic = [];
     this.animatedProps = [];
+    this.train = null;
+    this.railSegments = [];
     this.bounds = { minX: -2600, maxX: 2600, minZ: -2900, maxZ: 2900 };
     this.roadTopY = 0.08;
   }
@@ -71,6 +74,7 @@ export class NandedWorld {
 
     this.landmarks = mapData.landmarks || FALLBACK_LANDMARKS;
     this.roads = mapData.roads || [];
+    this.railways = mapData.railways || [];
     if (mapData.meta?.boundsMeters) {
       this.bounds = mapData.meta.boundsMeters;
     }
@@ -78,10 +82,13 @@ export class NandedWorld {
     this.buildGround(isNight);
     this.buildGodavariRiver();
     this.buildCementRoads(this.roads, isNight);
+    this.buildRailways();
     this.buildBuildings(mapData.buildings || [], isNight);
+    this.buildTrees();
     this.buildRoadLamps(isNight);
     this.buildTrafficSignals();
     this.buildAreaArches(isNight);
+    this.buildSpecialDistricts(isNight);
     this.buildStatues();
     this.buildRoadsideShops(isNight);
     this.buildPickups();
@@ -279,6 +286,216 @@ export class NandedWorld {
         color: 0xffd166,
         side: THREE.DoubleSide,
       })));
+    }
+  }
+
+  buildRailways() {
+    if (!this.railways.length) return;
+    const bedPos = [];
+    const bedNorm = [];
+    const bedIdx = [];
+    let bedVert = 0;
+
+    for (const rail of this.railways) {
+      const pts = rail.points;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [x1, z1] = pts[i];
+        const [x2, z2] = pts[i + 1];
+        const dx = x2 - x1;
+        const dz = z2 - z1;
+        const len = Math.hypot(dx, dz);
+        if (len < 1) continue;
+        this.railSegments.push({ x1, z1, x2, z2, len });
+        const nx = (-dz / len) * 2.4;
+        const nz = (dx / len) * 2.4;
+        const y = 0.11;
+        bedPos.push(
+          x1 + nx, y, z1 + nz,
+          x1 - nx, y, z1 - nz,
+          x2 + nx, y, z2 + nz,
+          x2 - nx, y, z2 - nz
+        );
+        bedNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+        bedIdx.push(bedVert, bedVert + 1, bedVert + 2, bedVert + 1, bedVert + 3, bedVert + 2);
+        bedVert += 4;
+      }
+    }
+
+    if (bedPos.length) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(bedPos, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(bedNorm, 3));
+      geo.setIndex(bedIdx);
+      this.group.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x4b4238, side: THREE.DoubleSide })));
+    }
+
+    // Animated Indian Express Train running on a Nanded rail segment
+    if (this.railSegments.length) {
+      const seg = this.railSegments.reduce((a, b) => (b.len > a.len ? b : a), this.railSegments[0]);
+      const trainGroup = new THREE.Group();
+      const loco = new THREE.Mesh(
+        new THREE.BoxGeometry(2.8, 3.4, 9.0),
+        new THREE.MeshLambertMaterial({ color: 0xd62828 })
+      );
+      loco.position.set(0, 1.8, 6);
+      trainGroup.add(loco);
+      for (let c = 0; c < 3; c++) {
+        const coach = new THREE.Mesh(
+          new THREE.BoxGeometry(2.7, 3.2, 10.5),
+          new THREE.MeshLambertMaterial({ color: 0x1d4ed8 })
+        );
+        coach.position.set(0, 1.7, -5.5 - c * 11.2);
+        trainGroup.add(coach);
+      }
+      this.group.add(trainGroup);
+      this.train = { mesh: trainGroup, seg, t: 0.2, dir: 1, speed: 22 };
+    }
+  }
+
+  buildTrees() {
+    const segs = this.driveableSegments;
+    if (!segs.length) return;
+    const pts = [];
+    for (let i = 0; i < segs.length; i += 4) {
+      const seg = segs[i];
+      const dx = seg.x2 - seg.x1;
+      const dz = seg.z2 - seg.z1;
+      const nx = -dz / seg.len;
+      const nz = dx / seg.len;
+      const side = (i % 2 === 0 ? 1 : -1) * (seg.halfW + 3.0);
+      pts.push({
+        x: (seg.x1 + seg.x2) * 0.5 + nx * side,
+        z: (seg.z1 + seg.z2) * 0.5 + nz * side,
+      });
+      if (pts.length >= 220) break;
+    }
+
+    const trunkInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.28, 0.38, 2.8, 6),
+      new THREE.MeshLambertMaterial({ color: 0x5c4033 }),
+      pts.length
+    );
+    const crownInst = new THREE.InstancedMesh(
+      new THREE.DodecahedronGeometry(1.9, 0),
+      new THREE.MeshLambertMaterial({ color: 0x2d6a4f }),
+      pts.length
+    );
+    const dummy = new THREE.Object3D();
+    pts.forEach((p, idx) => {
+      dummy.position.set(p.x, 1.4, p.z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      trunkInst.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(p.x, 3.8, p.z);
+      const s = 0.85 + (idx % 4) * 0.15;
+      dummy.scale.set(s, s, s);
+      dummy.updateMatrix();
+      crownInst.setMatrixAt(idx, dummy.matrix);
+    });
+    trunkInst.instanceMatrix.needsUpdate = true;
+    crownInst.instanceMatrix.needsUpdate = true;
+    this.group.add(trunkInst, crownInst);
+  }
+
+  buildSpecialDistricts(isNight) {
+    // 1. HAZUR SAHIB NANDED RAILWAY STATION (NED)
+    const stLm = this.landmarks.find((l) => l.id === 'railway_station');
+    if (stLm) {
+      const g = new THREE.Group();
+      g.position.set(stLm.x, 0, stLm.z - 16);
+
+      const mainHall = new THREE.Mesh(
+        new THREE.BoxGeometry(34, 8.5, 14),
+        new THREE.MeshLambertMaterial({ color: isNight ? 0x4a3b32 : 0xf4e4c1 })
+      );
+      mainHall.position.y = 4.25;
+      const roof = new THREE.Mesh(
+        new THREE.BoxGeometry(36, 1.2, 15.5),
+        new THREE.MeshLambertMaterial({ color: 0xb5342a })
+      );
+      roof.position.y = 9.0;
+      const dome = new THREE.Mesh(
+        new THREE.CylinderGeometry(3.2, 3.8, 3.5, 12),
+        new THREE.MeshLambertMaterial({ color: 0xd4af37 })
+      );
+      dome.position.y = 11.2;
+      const signTex = this.makeSignTexture('HAZUR SAHIB NANDED STATION', 'INDIAN RAILWAYS · NED', '#9b1c1c', '#ffd166');
+      const sign = new THREE.Mesh(
+        new THREE.BoxGeometry(26, 3.6, 0.6),
+        new THREE.MeshBasicMaterial({ map: signTex })
+      );
+      sign.position.set(0, 7.2, 7.4);
+      g.add(mainHall, roof, dome, sign);
+      this.group.add(g);
+    }
+
+    // 2. HOSPITAL LINE (DOCTORS LANE) NEAR RAILWAY STATION
+    const hospLm = this.landmarks.find((l) => l.id === 'hospital_line');
+    if (hospLm) {
+      const g = new THREE.Group();
+      g.position.set(hospLm.x, 0, hospLm.z - 15);
+      for (let i = -1; i <= 1; i++) {
+        const bldg = new THREE.Mesh(
+          new THREE.BoxGeometry(11, 9 + Math.abs(i) * 2, 10),
+          new THREE.MeshLambertMaterial({ color: 0xf8fafc })
+        );
+        bldg.position.set(i * 14, 4.5, 0);
+        g.add(bldg);
+
+        // Glowing Red Cross (+)
+        const crossMat = new THREE.MeshBasicMaterial({ color: 0xef233c });
+        const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 3.0, 0.4), crossMat);
+        vBar.position.set(i * 14, 6.2, 5.2);
+        const hBar = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.9, 0.4), crossMat);
+        hBar.position.set(i * 14, 6.2, 5.2);
+        g.add(vBar, hBar);
+      }
+      const hospSign = new THREE.Mesh(
+        new THREE.BoxGeometry(24, 3.2, 0.5),
+        new THREE.MeshBasicMaterial({
+          map: this.makeSignTexture('HOSPITAL LINE · DOCTORS LANE', '24x7 EMERGENCY & CLINICS', '#ffffff', '#ef233c', '#111111'),
+        })
+      );
+      hospSign.position.set(0, 10.5, 5.2);
+      g.add(hospSign);
+      this.group.add(g);
+    }
+
+    // 3. NANDED CENTRAL BUS STAND (MSRTC)
+    const busLm = this.landmarks.find((l) => l.id === 'bus_stand');
+    if (busLm) {
+      const g = new THREE.Group();
+      g.position.set(busLm.x, 0, busLm.z - 16);
+      const canopy = new THREE.Mesh(
+        new THREE.BoxGeometry(30, 0.9, 14),
+        new THREE.MeshLambertMaterial({ color: 0xd62828 })
+      );
+      canopy.position.y = 6.2;
+      g.add(canopy);
+      for (let x of [-13, 0, 13]) {
+        const col = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.4, 0.4, 6.2, 8),
+          new THREE.MeshLambertMaterial({ color: 0x333333 })
+        );
+        col.position.set(x, 3.1, 0);
+        g.add(col);
+      }
+      // Parked MSRTC Buses
+      for (let b = -1; b <= 1; b += 2) {
+        const bus = this.createVehicleMesh('bus');
+        bus.position.set(b * 6.5, 0.08, 2);
+        g.add(bus);
+      }
+      const busSign = new THREE.Mesh(
+        new THREE.BoxGeometry(24, 3.2, 0.5),
+        new THREE.MeshBasicMaterial({
+          map: this.makeSignTexture('NANDED CENTRAL BUS STAND', 'MSRTC · LAL PARI TERMINAL', '#b91c1c', '#ffbe0b'),
+        })
+      );
+      busSign.position.set(0, 8.2, 6.8);
+      g.add(busSign);
+      this.group.add(g);
     }
   }
 
@@ -806,6 +1023,19 @@ export class NandedWorld {
         sig.yellowMat.color.setHex(0x332200);
         sig.greenMat.color.setHex(0x003311);
       }
+    }
+
+    if (this.train && this.train.seg) {
+      const tr = this.train;
+      tr.t += (tr.dir * tr.speed * dt) / tr.seg.len;
+      if (tr.t >= 1) { tr.t = 1; tr.dir = -1; }
+      else if (tr.t <= 0) { tr.t = 0; tr.dir = 1; }
+      const nx = tr.seg.x1 + (tr.seg.x2 - tr.seg.x1) * tr.t;
+      const nz = tr.seg.z1 + (tr.seg.z2 - tr.seg.z1) * tr.t;
+      const tx = tr.dir > 0 ? tr.seg.x2 : tr.seg.x1;
+      const tz = tr.dir > 0 ? tr.seg.z2 : tr.seg.z1;
+      tr.mesh.lookAt(tx, 0.15, tz);
+      tr.mesh.position.set(nx, 0.15, nz);
     }
 
     for (const v of this.traffic) {

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // Bounding box covering Anand Nagar, Shrinagar, Baba Nagar, Vazirabad,
-// Nanded Railway Station, Old Mondha, Hazur Sahib, Godavari River, and Degloor Naka.
+// Nanded Railway Station, Hospital Line, Bus Stand, Old Mondha, Hazur Sahib, Godavari River, and Degloor Naka.
 const BBOX = {
   south: 19.132,
   west: 77.288,
@@ -26,7 +26,9 @@ const LANDMARKS = [
   { id: 'shrinagar', name: 'Shrinagar', lat: 19.1755, lon: 77.3025, color: '#fb5607', type: 'zone' },
   { id: 'baba_nagar', name: 'Baba Nagar', lat: 19.1695, lon: 77.3065, color: '#ff006e', type: 'zone' },
   { id: 'vazirabad', name: 'Vazirabad', lat: 19.1585, lon: 77.3110, color: '#8338ec', type: 'zone' },
-  { id: 'railway_station', name: 'Nanded Railway Station', lat: 19.1605, lon: 77.3175, color: '#3a86ff', type: 'station' },
+  { id: 'railway_station', name: 'Hazur Sahib Nanded Railway Station', lat: 19.1613, lon: 77.3177, color: '#3a86ff', type: 'station' },
+  { id: 'hospital_line', name: 'Hospital Line (Doctors Lane)', lat: 19.1595, lon: 77.3135, color: '#ef476f', type: 'hospital' },
+  { id: 'bus_stand', name: 'Nanded Central Bus Stand', lat: 19.1567, lon: 77.3105, color: '#ff9f1c', type: 'bus' },
   { id: 'old_mondha', name: 'Old Mondha', lat: 19.1510, lon: 77.3185, color: '#06d6a0', type: 'market' },
   { id: 'hazur_sahib', name: 'Hazur Sahib', lat: 19.1475, lon: 77.3198, color: '#ffd166', type: 'temple' },
   { id: 'degloor_naka', name: 'Degloor Naka', lat: 19.1385, lon: 77.3170, color: '#ef476f', type: 'gate' },
@@ -38,6 +40,7 @@ const query = `
 [out:json][timeout:60];
 (
   way["highway"~"^(primary|secondary|tertiary|residential|unclassified|trunk)$"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+  way["railway"="rail"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
   way["waterway"="riverbank"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
   way["natural"="water"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
   way["building"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
@@ -52,7 +55,7 @@ async function fetchOSM() {
     'https://overpass-api.de/api/interpreter',
     'https://overpass.kumi.systems/api/interpreter',
   ];
-  console.log('Fetching Nanded OpenStreetMap data from Overpass API...');
+  console.log('Fetching Nanded OpenStreetMap data (roads, railways, buildings)...');
   let res;
   for (const url of endpoints) {
     try {
@@ -85,6 +88,7 @@ async function fetchOSM() {
   }
 
   const roads = [];
+  const railways = [];
   const buildings = [];
   const water = [];
 
@@ -103,6 +107,11 @@ async function fetchOSM() {
         name: el.tags.name || '',
         kind: hw,
         width,
+        points: pts,
+      });
+    } else if (el.tags?.railway === 'rail') {
+      railways.push({
+        name: el.tags.name || 'Nanded Rail Line',
         points: pts,
       });
     } else if (el.tags?.waterway || el.tags?.natural === 'water') {
@@ -148,10 +157,12 @@ async function fetchOSM() {
         maxZ: Math.round(-(BBOX.south - CENTER_LAT) * METERS_PER_DEG_LAT),
       },
       roadCount: roads.length,
+      railwayCount: railways.length,
       buildingCount: buildings.length,
     },
     landmarks,
     roads,
+    railways,
     buildings,
     water,
   };
@@ -159,7 +170,7 @@ async function fetchOSM() {
   const outPath = path.resolve('public/data/nanded-map.json');
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, JSON.stringify(out));
-  console.log(`Saved Nanded map: ${roads.length} roads, ${buildings.length} buildings -> ${outPath}`);
+  console.log(`Saved Nanded map: ${roads.length} roads, ${railways.length} railways, ${buildings.length} buildings -> ${outPath}`);
 }
 
 fetchOSM().catch((err) => {

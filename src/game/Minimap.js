@@ -22,7 +22,7 @@ export class Minimap {
     ctx.fillRect(0, 0, w, h);
 
     // Draw Nanded roads relative to player
-    ctx.strokeStyle = '#4b5563';
+    ctx.strokeStyle = '#6b7280';
     ctx.lineWidth = 2;
     for (const road of world.roads) {
       const pts = road.points;
@@ -35,6 +35,26 @@ export class Minimap {
         else ctx.lineTo(sx, sy);
       }
       ctx.stroke();
+    }
+
+    // Draw Railway tracks
+    if (world.railways?.length) {
+      ctx.strokeStyle = '#f59e0b';
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 2.2;
+      for (const rail of world.railways) {
+        const pts = rail.points;
+        if (!pts || pts.length < 2) continue;
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const sx = cx + (pts[i][0] - player.x) * this.scale;
+          const sy = cy + (pts[i][1] - player.z) * this.scale;
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
     }
 
     // Parcel (yellow) & Dropoff (green)
