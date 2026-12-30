@@ -4,6 +4,7 @@ import { AudioManager } from './game/AudioManager.js';
 import { NandedWorld } from './game/NandedWorld.js';
 import { ScooterEntity } from './game/ScooterEntity.js';
 import { Minimap } from './game/Minimap.js';
+import { FullMapModal } from './game/FullMapModal.js';
 
 const audio = new AudioManager();
 const canvas = document.getElementById('game-canvas');
@@ -16,7 +17,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.5, 1800);
+const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.5, 3200);
 
 // DOM Elements
 const menuOverlay = document.getElementById('menu-overlay');
@@ -76,8 +77,14 @@ let rainSystem = null;
 let missionCheckpoints = [];
 let missionIndex = 0;
 let routeTarget = null;
+let routePath = null;
 let routeLine = null;
 let routeBeacon = null;
+let missionRoutePath = null;
+let missionRouteLine = null;
+let missionRouteTimer = 0;
+let missionRouteTargetKey = '';
+let fullMapModal = null;
 let dayCycleAngle = 0.85;
 const raycaster = new THREE.Raycaster();
 const pointerNDC = new THREE.Vector2();
@@ -281,6 +288,8 @@ async function startMatch() {
 
   world = new NandedWorld(scene);
   await world.load(isNight);
+  fullMapModal = new FullMapModal(world, applyRouteTarget, clearRoute);
+  routePath = null;
   if (world.roadMaterial) {
     world.roadMaterial.roughness = weatherMode === 'rain' ? 0.24 : weatherMode === 'cloudy' ? 0.65 : 0.78;
   }
@@ -362,8 +371,53 @@ async function startMatch() {
     matchTimeLeft = 90;
   }
 
-  const parcelRoad = world.snapToNearestRoad(parcelLm.x + 12, parcelLm.z + 12);
-  const dropRoad = world.snapToNearestRoad(dropLm.x, dropLm.z);
+  const isClearRoadSpot = (x, z) => {
+    const obsList = world.getNearbyObstacles(x, z);
+    for (const obs of obsList) {
+      const r = obs.radius || Math.max(obs.halfW || 2, obs.halfD || 2);
+      if (Math.hypot(x - obs.x, z - obs.z) < r + 2.6) return false;
+    }
+    return true;
+  };
+
+  const pickReachableSpot = (lm, offsetX = 0, offsetZ = 0, fromX = player.x, fromZ = player.z) => {
+    const offsets = [
+      [offsetX, offsetZ],
+      [0, 0],
+      [14, 0],
+      [-14, 0],
+      [0, 14],
+      [0, -14],
+    ];
+    let best = world.snapToNearestRoad(lm.x + offsetX, lm.z + offsetZ);
+    for (const [ox, oz] of offsets) {
+      const cand = world.snapToNearestRoad(lm.x + ox, lm.z + oz);
+      if (!isClearRoadSpot(cand.x, cand.z)) continue;
+      if (fullMapModal) {
+        const path = fullMapModal.computeRoadPath(fromX, fromZ, cand.x, cand.z);
+        if (path && path.length >= 2) return cand;
+      } else {
+        return cand;
+      }
+      best = cand;
+    }
+    return best;
+  };
+
+  // Ensure random mode picks reachable & distinct pickup/drop-off landmarks
+  if (gameMode === 'race' || gameMode === 'deathmatch') {
+    const reachablePool = pool.filter((lm) => {
+      const spot = world.snapToNearestRoad(lm.x, lm.z);
+      return !fullMapModal || fullMapModal.computeRoadPath(player.x, player.z, spot.x, spot.z).length >= 2;
+    });
+    const activePool = reachablePool.length >= 2 ? reachablePool : pool;
+    parcelLm = activePool[Math.floor(Math.random() * activePool.length)];
+    const dropCandidates = activePool.filter((l) => l.id !== parcelLm.id);
+    dropLm = dropCandidates[Math.floor(Math.random() * dropCandidates.length)] || world.landmarks[0];
+  }
+
+  const parcelRoad = pickReachableSpot(parcelLm, 12, 12, player.x, player.z);
+  const dropRoad = pickReachableSpot(dropLm, 0, 0, parcelRoad.x, parcelRoad.z);
 
   const parcelMesh = new THREE.Mesh(
     new THREE.BoxGeometry(2.2, 2.2, 2.2),
@@ -375,6 +429,7 @@ async function startMatch() {
   parcel = {
     x: parcelRoad.x,
     z: parcelRoad.z,
+    name: parcelLm.name,
     mesh: parcelMesh,
     carrier: null,
   };
@@ -387,12 +442,16 @@ async function startMatch() {
   dropoffMesh.position.set(dropoff.x, 1, dropoff.z);
   scene.add(dropoffMesh);
 
+  clearMissionRoute();
+  updateMissionRoute(true);
+
   matchTimeLeft = 180;
   elapsedMatch = 0;
   isPlaying = true;
   lastZone = '';
   audio.playEvent('intro');
-  showAlert(`GO! GRAB THE CHAI PARCEL NEAR ${parcelLm.name.toUpperCase()}!`);
+  audio.startMusic();
+  showAlert(`PICK UP AT ${parcelLm.name.toUpperCase()} · DELIVER TO ${dropLm.name.toUpperCase()}`);
 }
 
 function triggerHitAction(attacker) {
@@ -429,13 +488,37 @@ function triggerHitAction(attacker) {
 }
 
 function updateRivals(dt) {
+  const now = performance.now();
   for (let i = 0; i < rivals.length; i++) {
     const r = rivals[i];
-    let tx = parcel.carrier ? parcel.carrier.x : parcel.x;
-    let tz = parcel.carrier ? parcel.carrier.z : parcel.z;
+    let goalX = parcel.carrier ? parcel.carrier.x : parcel.x;
+    let goalZ = parcel.carrier ? parcel.carrier.z : parcel.z;
     if (r.hasParcel) {
-      tx = dropoff.x;
-      tz = dropoff.z;
+      goalX = dropoff.x;
+      goalZ = dropoff.z;
+    }
+
+    // Recompute road-graph waypoints periodically so rivals follow Nanded roads smoothly
+    if (fullMapModal && (now > (r._nextPathAt || 0) || !r._navPath?.length)) {
+      r._nextPathAt = now + 2200 + i * 250;
+      r._navPath = fullMapModal.computeRoadPath(r.x, r.z, goalX, goalZ);
+      r._navIdx = 1;
+    }
+
+    let tx = goalX;
+    let tz = goalZ;
+    if (r._navPath && r._navPath.length > 1) {
+      while ((r._navIdx || 1) < r._navPath.length - 1) {
+        const wp = r._navPath[r._navIdx || 1];
+        if (Math.hypot(wp[0] - r.x, wp[1] - r.z) < 18) {
+          r._navIdx = (r._navIdx || 1) + 1;
+        } else {
+          break;
+        }
+      }
+      const wp = r._navPath[Math.min(r._navIdx || 1, r._navPath.length - 1)];
+      tx = wp[0];
+      tz = wp[1];
     }
 
     const dx = tx - r.x;
@@ -446,7 +529,6 @@ function updateRivals(dt) {
     while (diff < -Math.PI) diff += Math.PI * 2;
 
     const absDiff = Math.abs(diff);
-    // Slow down before sharp turns / U-turns, hold steady through curve, accelerate on exit
     const aiInput = {
       forward: absDiff < 1.25 || r.speed < 18,
       backward: absDiff >= 1.25 && r.speed > 20,
@@ -478,7 +560,8 @@ function checkParcelAndPickups(now) {
         parcel.mesh.visible = false;
         if (rider === player) {
           audio.playEvent('carry');
-          showAlert(`GOT THE CHAI! DELIVER TO ${dropoff.name.toUpperCase()}!`);
+          updateMissionRoute(true);
+          showAlert(`PARCEL COLLECTED! DELIVER TO ${dropoff.name.toUpperCase()}!`);
         } else {
           showAlert(`${rider.config.name.toUpperCase()} GRABBED THE CHAI!`);
         }
@@ -492,6 +575,8 @@ function checkParcelAndPickups(now) {
     if (gameMode === 'race' || gameMode === 'station_hotel' || gameMode === 'market_delivery' || gameMode === 'river_trial') {
       const dDrop = Math.hypot(parcel.carrier.x - dropoff.x, parcel.carrier.z - dropoff.z);
       if (dDrop < 11) {
+        clearMissionRoute();
+        if (parcel.carrier === player) showAlert(`DELIVERY COMPLETE AT ${dropoff.name.toUpperCase()}!`);
         endMatch(parcel.carrier === player, `${parcel.carrier.config.name} completed the ride to ${dropoff.name}!`);
         return;
       }
@@ -500,6 +585,7 @@ function checkParcelAndPickups(now) {
       if (dDrop < 13) {
         missionIndex++;
         if (missionIndex + 1 >= missionCheckpoints.length) {
+          clearMissionRoute();
           endMatch(true, 'Completed the Nanded Heritage Tour!');
           return;
         }
@@ -509,6 +595,7 @@ function checkParcelAndPickups(now) {
         dropoff.z = nextRoad.z;
         dropoff.name = nextLm.name;
         dropoffMesh.position.set(dropoff.x, 1, dropoff.z);
+        updateMissionRoute(true);
         showAlert(`CHECKPOINT! NEXT STOP: ${nextLm.name.toUpperCase()}`);
       }
     }
@@ -535,17 +622,105 @@ function checkParcelAndPickups(now) {
     }
   }
 
-  // Traffic vehicle collisions (suppressed inside Respect Zones so no crashes near shrines/statues)
+  // Traffic vehicle collisions (suppressed inside Respect Zones and during crash/recovery grace)
   const playerInRespect = world.isInRespectZone(player.x, player.z);
-  if (!playerInRespect && player.stunTimer <= 0 && player.shieldTimer <= 0) {
+  if (!playerInRespect && player.crashState === 'none' && player.recoveryGraceTimer <= 0 && player.shieldTimer <= 0) {
+    const pVx = Math.sin(player.heading) * player.speed;
+    const pVz = Math.cos(player.heading) * player.speed;
     for (const v of world.traffic) {
       const d = Math.hypot(player.x - v.x, player.z - v.z);
-      if (d < v.radius + 1.1) {
-        player.stunTimer = 0.85;
-        player.speed = -10;
-        audio.playEvent('fallen');
-        showAlert(`WATCH OUT! HIT ${v.kind.toUpperCase()}!`);
+      if (d > v.radius + 1.85) {
+        v._inBumpContact = false;
+      }
+      if (v._inBumpContact || now < (v._bumpCooldownUntil || 0)) continue;
+      if (d < v.radius + 0.95) {
+        const vVx = Math.sin(v.heading || 0) * (v.speed || 0);
+        const vVz = Math.cos(v.heading || 0) * (v.speed || 0);
+        const relVx = pVx - vVx;
+        const relVz = pVz - vVz;
+        const relSpeed = Math.hypot(relVx, relVz);
+        const nx = (player.x - v.x) / Math.max(0.001, d);
+        const nz = (player.z - v.z) / Math.max(0.001, d);
+        const closingSpeed = -(relVx * nx + relVz * nz);
+        if (closingSpeed <= 0.4) continue; // already moving apart
+        const impactSpeed = Math.abs(closingSpeed);
+        const isHeavy = v.kind === 'bus' || v.kind === 'truck';
+
+        v._inBumpContact = true;
+        const hardImpact = impactSpeed > 10.5 || (isHeavy && relSpeed > 8 && Math.abs(player.speed) > 9);
+        if (hardImpact) {
+          v.crashStopTimer = 2.4;
+          v._bumpCooldownUntil = now + 3000;
+          const side = (player.x - v.x) * Math.cos(player.heading) - (player.z - v.z) * Math.sin(player.heading);
+          if (player.triggerCrash(side, Math.max(impactSpeed, isHeavy ? relSpeed * 0.7 : 0))) {
+            audio.playEvent('fallen');
+            showAlert(`HARD CRASH WITH ${v.kind.toUpperCase()}! RECOVERING...`, 2600);
+          }
+        } else {
+          // Minor bump: pair-wise suppression until separated, brief slowdown, safe separation
+          v._bumpCooldownUntil = now + 1600;
+          player.speed *= 0.72;
+          player.bumpSuspension(-0.55);
+          const sep = world.snapToNearestRoad(player.x + nx * 0.9, player.z + nz * 0.9);
+          player.x = sep.x;
+          player.z = sep.z;
+          const avoidDir = (nx * Math.cos(v.heading || 0) - nz * Math.sin(v.heading || 0)) >= 0 ? -1 : 1;
+          v.avoidDir = avoidDir;
+          v.avoidHoldTimer = 1.4;
+          v.avoidOffset = avoidDir * 1.85;
+          showAlert(`BUMPED ${v.kind.toUpperCase()}!`, 950);
+        }
         break;
+      }
+    }
+
+    // Environment obstacles (spatial grid lookup for O(1) performance)
+    if (player.crashState === 'none') {
+      const nearbyObs = world.getNearbyObstacles ? world.getNearbyObstacles(player.x, player.z) : world.obstacles;
+      for (const ob of nearbyObs) {
+        let hit = false;
+        if (ob.kind === 'building') {
+          hit = Math.abs(player.x - ob.x) < ob.halfW + 0.85 && Math.abs(player.z - ob.z) < ob.halfD + 0.85;
+        } else {
+          const d = Math.hypot(player.x - ob.x, player.z - ob.z);
+          hit = d < ob.radius + 0.85;
+        }
+        if (hit) {
+          const side = (player.x - ob.x) * Math.cos(player.heading) - (player.z - ob.z) * Math.sin(player.heading);
+          if (Math.abs(player.speed) > 12) {
+            if (player.triggerCrash(side, Math.abs(player.speed))) {
+              audio.playEvent('fallen');
+              showAlert(`CRASHED INTO ${ob.kind.toUpperCase()}! RECOVERING...`, 2600);
+            }
+          } else if (player.stunTimer <= 0) {
+            player.stunTimer = 0.45;
+            player.speed *= -0.35;
+            player.bumpSuspension(-0.7);
+          }
+          break;
+        }
+      }
+    }
+
+    // High-speed rival collisions
+    if (player.crashState === 'none') {
+      for (const r of rivals) {
+        const d = Math.hypot(player.x - r.x, player.z - r.z);
+        if (d < 1.9) {
+          const rVx = Math.sin(r.heading) * r.speed;
+          const rVz = Math.cos(r.heading) * r.speed;
+          const nx = (player.x - r.x) / Math.max(0.001, d);
+          const nz = (player.z - r.z) / Math.max(0.001, d);
+          const impactSpeed = Math.abs((pVx - rVx) * nx + (pVz - rVz) * nz);
+          if (impactSpeed > 11) {
+            const side = (player.x - r.x) * Math.cos(player.heading) - (player.z - r.z) * Math.sin(player.heading);
+            if (player.triggerCrash(side, impactSpeed)) {
+              audio.playEvent('fallen');
+              showAlert(`COLLIDED WITH ${r.config.name.toUpperCase()}! RECOVERING...`, 2600);
+            }
+            break;
+          }
+        }
       }
     }
   }
@@ -602,11 +777,43 @@ document.getElementById('btn-view-360').addEventListener('click', () => {
   set360View(!is360View);
 });
 
+function recoverPlayerToRoad(fromStuck = false) {
+  if (!world || !player) return;
+  const snapped = world.snapToNearestRoad(player.x, player.z);
+  let safeX = snapped.roadX ?? snapped.x;
+  let safeZ = snapped.roadZ ?? snapped.z;
+  let safeHeading = player.heading;
+  if (snapped.seg) {
+    const sdx = snapped.seg.x2 - snapped.seg.x1;
+    const sdz = snapped.seg.z2 - snapped.seg.z1;
+    const sLen = snapped.seg.len || 1;
+    const fwdDot = Math.sin(player.heading) * sdx + Math.cos(player.heading) * sdz;
+    safeHeading = Math.atan2(fwdDot >= 0 ? sdx : -sdx, fwdDot >= 0 ? sdz : -sdz);
+
+    // Ensure recovery spot is clear of nearby traffic vehicles
+    for (const shift of [0, 7, -7, 14, -14]) {
+      const cx = safeX + (sdx / sLen) * shift;
+      const cz = safeZ + (sdz / sLen) * shift;
+      const trafficNear = world.traffic?.some((v) => Math.hypot(cx - v.x, cz - v.z) < 4.8);
+      if (!trafficNear) {
+        safeX = cx;
+        safeZ = cz;
+        break;
+      }
+    }
+  }
+  player.resetRecovery(safeX, safeZ, safeHeading);
+  showAlert(fromStuck ? 'CLEARED OBSTACLE · BACK ON ROAD' : 'RECOVERED TO ROAD');
+}
+
+document.getElementById('btn-recover-bike').addEventListener('click', recoverPlayerToRoad);
+
 function endMatch(playerWon, reason) {
   isPlaying = false;
   set360View(false);
   audio.updateEngine(0, false);
   audio.updateAmbience(false, false);
+  audio.pauseMusic();
   audio.playEvent(playerWon ? 'won' : 'lost');
   gameoverTitle.textContent = playerWon ? 'CHAI DELIVERED — YOU WON!' : 'MATCH OVER!';
   gameoverDesc.textContent = reason;
@@ -707,6 +914,17 @@ function animate(now) {
     player.updatePhysics(subDt, input, world.bounds, world);
     updateRivals(subDt);
   }
+
+  // Player stuck detection: if throttle is held while blocked near 0 speed, move to clear road
+  if (input.forward && Math.abs(player.speed) < 1.1 && player.crashState === 'none' && player.stunTimer <= 0) {
+    player._stuckTimer = (player._stuckTimer || 0) + dt;
+    if (player._stuckTimer > 1.8) {
+      player._stuckTimer = 0;
+      recoverPlayerToRoad(true);
+    }
+  } else {
+    player._stuckTimer = 0;
+  }
   audio.updateEngine(respectZone ? 0.15 : Math.abs(player.speed) / player.maxSpeed, isPlaying);
   audio.updateAmbience(weatherMode === 'rain', isPlaying && !respectZone);
 
@@ -744,17 +962,25 @@ function animate(now) {
     zoneBadge.textContent = zoneText;
   }
   speedBadge.textContent = `${Math.round(Math.abs(player.speed) * 2.2)} km/h`;
-  const dParcel = Math.round(Math.hypot(player.x - parcel.x, player.z - parcel.z));
-  const dDrop = Math.round(Math.hypot(player.x - dropoff.x, player.z - dropoff.z));
-  parcelDistEl.textContent = player.hasParcel ? 'CARRYING!' : `${dParcel} m`;
-  dropoffDistEl.textContent = `${dDrop} m (${dropoff.name})`;
+  const roadDist = missionRoutePath && missionRoutePath.length >= 2
+    ? Math.round(FullMapModal.computePathDistance(missionRoutePath))
+    : null;
+  const dParcel = !player.hasParcel && roadDist != null ? roadDist : Math.round(Math.hypot(player.x - parcel.x, player.z - parcel.z));
+  const dDrop = player.hasParcel && roadDist != null ? roadDist : Math.round(Math.hypot(player.x - dropoff.x, player.z - dropoff.z));
+  parcelDistEl.textContent = player.hasParcel ? 'COLLECTED ✓' : `${parcel.name || 'Chai Spot'} · ${dParcel} m`;
+  dropoffDistEl.textContent = `${dropoff.name} · ${dDrop} m`;
 
   const tSec = Math.max(0, Math.floor(gameMode === 'deathmatch' ? matchTimeLeft : elapsedMatch));
   const mm = String(Math.floor(tSec / 60)).padStart(2, '0');
   const ss = String(tSec % 60).padStart(2, '0');
   matchTimerEl.textContent = `${mm}:${ss}`;
   playerScoreEl.textContent = gameMode === 'deathmatch' ? `${Math.round(player.holdTime)}s` : (player.hasParcel ? 'CARRYING' : 'RACING');
-  objTitle.textContent = player.hasParcel ? `DELIVER TO ${dropoff.name.toUpperCase()}` : 'GRAB THE CHAI PARCEL';
+  objTitle.textContent = player.hasParcel ? `DELIVER TO: ${dropoff.name.toUpperCase()}` : `PICK UP AT: ${(parcel.name || 'CHAI PARCEL').toUpperCase()}`;
+
+  const recoverBtn = document.getElementById('btn-recover-bike');
+  if (recoverBtn) {
+    recoverBtn.classList.toggle('hidden', player.crashState === 'none');
+  }
 
   if (player.shieldTimer <= 0 && !player.heldItem) {
     powerupPill.classList.add('hidden');
@@ -788,14 +1014,28 @@ function animate(now) {
     );
   }
   if (routeLine && routeTarget) {
+    if (routePath && routePath.length > 2) {
+      let trimmed = false;
+      while (routePath.length > 2 && Math.hypot(routePath[1][0] - player.x, routePath[1][1] - player.z) < 22) {
+        routePath.splice(1, 1);
+        trimmed = true;
+      }
+      if (trimmed) {
+        routeLine.geometry.dispose();
+        routeLine.geometry = new THREE.BufferGeometry().setFromPoints(
+          routePath.map(([x, z]) => new THREE.Vector3(x, 0.55, z))
+        );
+      }
+    }
     const pos = routeLine.geometry.attributes.position;
     pos.setXYZ(0, player.x, 0.55, player.z);
-    pos.setXYZ(1, routeTarget.x, 0.55, routeTarget.z);
     pos.needsUpdate = true;
     if (routeBeacon) routeBeacon.rotation.z += dt * 1.8;
   }
 
-  minimap.render(player, rivals, world, parcel, dropoff, routeTarget);
+  updateMissionRoute(false, dt);
+  const missionColor = player.hasParcel ? '#06d6a0' : '#ffbe0b';
+  minimap.render(player, rivals, world, parcel, dropoff, routeTarget, routePath, missionRoutePath, missionColor);
   renderer.render(scene, camera);
 }
 
@@ -809,6 +1049,7 @@ function populateSearchPlaces() {
     seen.add(lm.name);
     const opt = document.createElement('option');
     opt.value = lm.name;
+    if (lm.category) opt.label = `${lm.name} (${lm.category})`;
     list.appendChild(opt);
   }
   for (const r of world.roads) {
@@ -817,15 +1058,111 @@ function populateSearchPlaces() {
     const opt = document.createElement('option');
     opt.value = r.name;
     list.appendChild(opt);
-    if (seen.size >= 45) break;
+    if (seen.size >= 110) break;
+  }
+}
+
+function clearMissionRoute() {
+  missionRoutePath = null;
+  missionRouteTargetKey = '';
+  missionRouteTimer = 0;
+  if (missionRouteLine) {
+    scene.remove(missionRouteLine);
+    missionRouteLine.geometry.dispose();
+    missionRouteLine = null;
+  }
+}
+
+function updateMissionRoute(force = false, dt = 0) {
+  if (!player || !parcel || !dropoff || !fullMapModal) return;
+  const activeTarget = player.hasParcel ? dropoff : parcel;
+  const targetKey = `${player.hasParcel ? 'drop' : 'pickup'}:${Math.round(activeTarget.x)}:${Math.round(activeTarget.z)}`;
+  const colorHex = player.hasParcel ? 0x06d6a0 : 0xffbe0b;
+  const colorCss = player.hasParcel ? '#06d6a0' : '#ffbe0b';
+
+  missionRouteTimer -= dt;
+  const targetChanged = targetKey !== missionRouteTargetKey;
+  let offRoute = false;
+  if (missionRoutePath && missionRoutePath.length >= 2) {
+    // Trim passed waypoints along the road path
+    let trimmed = false;
+    while (missionRoutePath.length > 2 && Math.hypot(missionRoutePath[1][0] - player.x, missionRoutePath[1][1] - player.z) < 22) {
+      missionRoutePath.splice(1, 1);
+      trimmed = true;
+    }
+    const nextDist = Math.hypot(missionRoutePath[1][0] - player.x, missionRoutePath[1][1] - player.z);
+    if (nextDist > 45 && missionRouteTimer <= 0) offRoute = true;
+    if (trimmed && missionRouteLine && !targetChanged && !offRoute) {
+      missionRouteLine.geometry.dispose();
+      missionRouteLine.geometry = new THREE.BufferGeometry().setFromPoints(
+        missionRoutePath.map(([x, z]) => new THREE.Vector3(x, 0.45, z))
+      );
+    }
+  }
+
+  if (force || targetChanged || !missionRoutePath || offRoute || missionRouteTimer <= 0) {
+    missionRouteTargetKey = targetKey;
+    missionRouteTimer = 1.5;
+    missionRoutePath = fullMapModal.computeRoadPath(player.x, player.z, activeTarget.x, activeTarget.z);
+    if (missionRouteLine) {
+      scene.remove(missionRouteLine);
+      missionRouteLine.geometry.dispose();
+      missionRouteLine = null;
+    }
+    if (missionRoutePath && missionRoutePath.length >= 2) {
+      const pts3d = missionRoutePath.map(([x, z]) => new THREE.Vector3(x, 0.45, z));
+      missionRouteLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts3d),
+        new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9 })
+      );
+      scene.add(missionRouteLine);
+    }
+  } else if (missionRouteLine) {
+    const pos = missionRouteLine.geometry.attributes.position;
+    if (pos) {
+      pos.setXYZ(0, player.x, 0.45, player.z);
+      pos.needsUpdate = true;
+    }
+  }
+
+  if (fullMapModal.isOpen) {
+    fullMapModal.missionRoutePath = missionRoutePath;
+    fullMapModal.missionColor = colorCss;
   }
 }
 
 function clearRoute() {
   routeTarget = null;
+  routePath = null;
   if (routeLine) { scene.remove(routeLine); routeLine = null; }
   if (routeBeacon) { scene.remove(routeBeacon); routeBeacon = null; }
   document.getElementById('route-clear-btn').classList.add('hidden');
+}
+
+function applyRouteTarget(found, path = null) {
+  if (!player || !world || !found) return;
+  clearRoute();
+  routeTarget = found;
+  routePath = path || (fullMapModal ? fullMapModal.computeRoadPath(player.x, player.z, found.x, found.z) : [[player.x, player.z], [found.x, found.z]]);
+
+  const pts3d = routePath.map(([x, z]) => new THREE.Vector3(x, 0.55, z));
+  const lineGeo = new THREE.BufferGeometry().setFromPoints(pts3d);
+  routeLine = new THREE.Line(
+    lineGeo,
+    new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.92 })
+  );
+  scene.add(routeLine);
+
+  routeBeacon = new THREE.Mesh(
+    new THREE.RingGeometry(4.5, 6.2, 24),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+  );
+  routeBeacon.rotation.x = -Math.PI / 2;
+  routeBeacon.position.set(found.x, 0.25, found.z);
+  scene.add(routeBeacon);
+
+  document.getElementById('route-clear-btn').classList.remove('hidden');
+  showAlert(`ROUTE SET TO ${found.name.toUpperCase()}`);
 }
 
 function setRouteFromQuery(query) {
@@ -834,7 +1171,10 @@ function setRouteFromQuery(query) {
   if (!q) return;
 
   let found = null;
-  const lm = world.landmarks.find((l) => l.name.toLowerCase().includes(q));
+  const lm =
+    world.landmarks.find((l) => l.name.toLowerCase() === q) ||
+    world.landmarks.find((l) => l.name.toLowerCase().includes(q)) ||
+    world.landmarks.find((l) => l.category && l.category.toLowerCase().includes(q));
   if (lm) {
     const snapped = world.snapToNearestRoad(lm.x, lm.z);
     found = { x: snapped.x, z: snapped.z, name: lm.name };
@@ -851,29 +1191,17 @@ function setRouteFromQuery(query) {
     return;
   }
 
-  clearRoute();
-  routeTarget = found;
-  const lineGeo = new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(player.x, 0.55, player.z),
-    new THREE.Vector3(found.x, 0.55, found.z),
-  ]);
-  routeLine = new THREE.Line(
-    lineGeo,
-    new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9 })
-  );
-  scene.add(routeLine);
-
-  routeBeacon = new THREE.Mesh(
-    new THREE.RingGeometry(4.5, 6.2, 24),
-    new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
-  );
-  routeBeacon.rotation.x = -Math.PI / 2;
-  routeBeacon.position.set(found.x, 0.25, found.z);
-  scene.add(routeBeacon);
-
-  document.getElementById('route-clear-btn').classList.remove('hidden');
-  showAlert(`ROUTE SET TO ${found.name.toUpperCase()}`);
+  applyRouteTarget(found);
 }
+
+function openFullMap() {
+  if (!isPlaying || !fullMapModal) return;
+  const missionColor = player?.hasParcel ? '#06d6a0' : '#ffbe0b';
+  fullMapModal.open(player, parcel, dropoff, routeTarget, routePath, missionRoutePath, missionColor);
+}
+
+document.getElementById('minimap').addEventListener('click', openFullMap);
+document.getElementById('open-fullmap-btn').addEventListener('click', openFullMap);
 
 document.getElementById('route-go-btn').addEventListener('click', () => {
   setRouteFromQuery(document.getElementById('route-search-input').value);
@@ -923,10 +1251,28 @@ canvas.addEventListener('click', (e) => {
   raycaster.setFromCamera(pointerNDC, camera);
 
   const meshes = world.buildingPickables.map((b) => b.mesh);
-  const hits = raycaster.intersectObjects(meshes, false);
+  const campusMeshes = world.campusBuildingMeshes || [];
+  const hits = raycaster.intersectObjects([...meshes, ...campusMeshes], false);
   if (!hits.length) return;
 
   const hit = hits[0];
+  if (hit.object.userData?.buildingInfo) {
+    const info = hit.object.userData.buildingInfo;
+    const floors = Math.max(1, Math.round(info.h / 3.3));
+    const zone = world.getNearestZone(info.cx, info.cz);
+    const dist = Math.round(Math.hypot(info.cx - player.x, info.cz - player.z));
+    document.getElementById('binfo-title').textContent = info.label;
+    document.getElementById('binfo-body').innerHTML = `
+      <div><b>District:</b> ${zone}</div>
+      <div><b>Material:</b> ${info.style.toUpperCase()}</div>
+      <div><b>Height:</b> ${floors} Floors (${Math.round(info.h)} m)</div>
+      <div><b>Footprint:</b> ${Math.round(info.w)}m × ${Math.round(info.d)}m</div>
+      <div><b>Distance:</b> ${dist} m away</div>
+    `;
+    document.getElementById('building-info-card').classList.remove('hidden');
+    return;
+  }
+
   const groupInfo = world.buildingPickables.find((b) => b.mesh === hit.object);
   if (!groupInfo || hit.instanceId == null) return;
 
@@ -956,6 +1302,7 @@ window.addEventListener('keydown', (e) => {
   if (!isPlaying) return;
   if (e.code === 'Space') {
     e.preventDefault();
+    if (player.crashState !== 'none') return;
     if (world.isInRespectZone(player.x, player.z)) {
       showAlert('CALM ZONE · NO HITS OR STUNTS HERE', 1200);
       return;
@@ -970,20 +1317,29 @@ window.addEventListener('keydown', (e) => {
     else cameraMode = (cameraMode + 1) % 2;
   } else if (e.code === 'KeyO') {
     set360View(!is360View);
+  } else if (e.code === 'KeyG') {
+    if (fullMapModal?.isOpen) fullMapModal.close();
+    else openFullMap();
   } else if (e.code === 'KeyV') {
     cameraZoom = cameraZoom === 1 ? 1.45 : cameraZoom === 1.45 ? 0.75 : 1;
   } else if (e.code === 'KeyM') {
     const muted = audio.toggleMute();
     showAlert(muted ? 'AUDIO MUTED' : 'AUDIO ON');
+  } else if (e.code === 'KeyN') {
+    const track = audio.nextTrack();
+    showAlert(`MUSIC · TRACK ${track}/2`, 1200);
+  } else if (e.code === 'KeyB') {
+    const on = audio.toggleMusic();
+    showAlert(on ? 'BACKGROUND MUSIC ON' : 'BACKGROUND MUSIC OFF', 1200);
   } else if (e.code === 'KeyH') {
     audio.playHorn();
   } else if (e.code === 'KeyR') {
-    const snapped = world.snapToNearestRoad(player.x, player.z);
-    player.setPosition(snapped.roadX ?? snapped.x, snapped.roadZ ?? snapped.z, player.heading);
-    player.speed = 0;
-    player.stunTimer = 0;
-    showAlert('RECOVERED TO ROAD');
+    recoverPlayerToRoad();
   } else if (e.code === 'KeyP' || e.code === 'Escape') {
+    if (e.code === 'Escape' && fullMapModal?.isOpen) {
+      fullMapModal.close();
+      return;
+    }
     if (e.code === 'Escape' && is360View) {
       set360View(false);
       return;
@@ -992,6 +1348,7 @@ window.addEventListener('keydown', (e) => {
     set360View(false);
     audio.updateEngine(0, false);
     audio.updateAmbience(false, false);
+    audio.pauseMusic();
     hud.classList.add('hidden');
     menuOverlay.classList.remove('hidden');
   }

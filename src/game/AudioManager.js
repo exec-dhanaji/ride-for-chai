@@ -12,6 +12,13 @@ export class AudioManager {
     this.engineFilter = null;
     this.ambGain = null;
     this.ambFilter = null;
+    this.bgmTracks = ['/assets/music/song1.mpeg', '/assets/music/song2.mpeg'];
+    this.bgmIndex = 0;
+    this.bgmAudio = null;
+    this.bgmEnabled = true;
+    this.bgmPlaying = false;
+    this.bgmBaseVolume = 0.2;
+    this._duckTimer = null;
   }
 
   ensureContext() {
@@ -32,7 +39,74 @@ export class AudioManager {
       if (this.engineGain) this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
       if (this.ambGain) this.ambGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
     }
+    if (this.bgmAudio) {
+      this.bgmAudio.muted = this.muted;
+      if (!this.muted && this.bgmPlaying && this.bgmEnabled) {
+        this.bgmAudio.play().catch(() => {});
+      }
+    }
     return this.muted;
+  }
+
+  ensureBgm() {
+    if (this.bgmAudio) return this.bgmAudio;
+    const el = new Audio(this.bgmTracks[this.bgmIndex]);
+    el.volume = this.bgmBaseVolume;
+    el.preload = 'auto';
+    el.addEventListener('ended', () => {
+      this.bgmIndex = (this.bgmIndex + 1) % this.bgmTracks.length;
+      el.src = this.bgmTracks[this.bgmIndex];
+      if (this.bgmPlaying && this.bgmEnabled && !this.muted) {
+        el.play().catch(() => {});
+      }
+    });
+    this.bgmAudio = el;
+    return el;
+  }
+
+  startMusic() {
+    this.bgmPlaying = true;
+    if (!this.bgmEnabled || this.muted) return;
+    const el = this.ensureBgm();
+    el.muted = false;
+    el.volume = this.bgmBaseVolume;
+    el.play().catch(() => {});
+  }
+
+  pauseMusic() {
+    this.bgmPlaying = false;
+    if (this.bgmAudio) {
+      this.bgmAudio.pause();
+    }
+  }
+
+  nextTrack() {
+    this.bgmIndex = (this.bgmIndex + 1) % this.bgmTracks.length;
+    const el = this.ensureBgm();
+    el.src = this.bgmTracks[this.bgmIndex];
+    if (this.bgmPlaying && this.bgmEnabled && !this.muted) {
+      el.play().catch(() => {});
+    }
+    return this.bgmIndex + 1;
+  }
+
+  toggleMusic() {
+    this.bgmEnabled = !this.bgmEnabled;
+    if (!this.bgmEnabled) {
+      if (this.bgmAudio) this.bgmAudio.pause();
+    } else if (this.bgmPlaying && !this.muted) {
+      this.startMusic();
+    }
+    return this.bgmEnabled;
+  }
+
+  duckMusic() {
+    if (!this.bgmAudio || this.muted || !this.bgmEnabled) return;
+    this.bgmAudio.volume = 0.09;
+    clearTimeout(this._duckTimer);
+    this._duckTimer = setTimeout(() => {
+      if (this.bgmAudio) this.bgmAudio.volume = this.bgmBaseVolume;
+    }, 1200);
   }
 
   updateAmbience(isRain = false, isPlaying = false) {
@@ -72,7 +146,7 @@ export class AudioManager {
 
     const t = this.ctx.currentTime;
     this.ambFilter.frequency.setTargetAtTime(isRain ? 950 : 380, t, 0.25);
-    this.ambGain.gain.setTargetAtTime(isRain ? 0.045 : 0.018, t, 0.25);
+    this.ambGain.gain.setTargetAtTime(isRain ? 0.085 : 0.038, t, 0.25);
   }
 
   updateEngine(speedRatio = 0, isPlaying = false) {
@@ -101,7 +175,7 @@ export class AudioManager {
     const t = this.ctx.currentTime;
     const freq = 48 + r * 118;
     const cutoff = 180 + r * 520;
-    const vol = 0.025 + Math.min(1, r) * 0.045;
+    const vol = 0.065 + Math.min(1, r) * 0.11;
     this.engineOsc.frequency.setTargetAtTime(freq, t, 0.06);
     this.engineFilter.frequency.setTargetAtTime(cutoff, t, 0.06);
     this.engineGain.gain.setTargetAtTime(vol, t, 0.08);
@@ -113,6 +187,7 @@ export class AudioManager {
     if (now - (this.lastPlayed.get('horn') || 0) < 350) return;
     this.lastPlayed.set('horn', now);
     this.ensureContext();
+    this.duckMusic();
     if (!this.ctx) return;
 
     const t = this.ctx.currentTime;
@@ -121,7 +196,7 @@ export class AudioManager {
       const gain = this.ctx.createGain();
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.08, t);
+      gain.gain.setValueAtTime(0.2, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
       osc.connect(gain);
       gain.connect(this.ctx.destination);
@@ -156,6 +231,7 @@ export class AudioManager {
     this.lastPlayed.set(eventId, now);
 
     this.ensureContext();
+    this.duckMusic();
 
     // 1. Custom uploaded buffer
     const buf = this.customBuffers.get(eventId);
@@ -171,7 +247,7 @@ export class AudioManager {
     const custom = this.customUrls.get(eventId);
     if (custom) {
       const audio = new Audio(custom.url);
-      audio.volume = 0.85;
+      audio.volume = 1.0;
       audio.play().catch(() => {});
       return;
     }
@@ -180,7 +256,7 @@ export class AudioManager {
     if (def?.defaultFile) {
       // Try default file silently; if missing, play synthesized SFX
       const audio = new Audio(def.defaultFile);
-      audio.volume = 0.85;
+      audio.volume = 1.0;
       audio.play().catch(() => this.playSynth(eventId));
       return;
     }
@@ -200,7 +276,7 @@ export class AudioManager {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(440, t);
       osc.frequency.exponentialRampToValueAtTime(880, t + 0.25);
-      gain.gain.setValueAtTime(0.18, t);
+      gain.gain.setValueAtTime(0.34, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
       osc.start(t);
       osc.stop(t + 0.35);
@@ -208,7 +284,7 @@ export class AudioManager {
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(240, t);
       osc.frequency.exponentialRampToValueAtTime(720, t + 0.28);
-      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.setValueAtTime(0.28, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
       osc.start(t);
       osc.stop(t + 0.3);
@@ -216,7 +292,7 @@ export class AudioManager {
       osc.type = 'square';
       osc.frequency.setValueAtTime(180, t);
       osc.frequency.exponentialRampToValueAtTime(55, t + 0.22);
-      gain.gain.setValueAtTime(0.2, t);
+      gain.gain.setValueAtTime(0.36, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
       osc.start(t);
       osc.stop(t + 0.24);
@@ -224,7 +300,7 @@ export class AudioManager {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(520, t);
       osc.frequency.exponentialRampToValueAtTime(660, t + 0.14);
-      gain.gain.setValueAtTime(0.15, t);
+      gain.gain.setValueAtTime(0.28, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
       osc.start(t);
       osc.stop(t + 0.16);

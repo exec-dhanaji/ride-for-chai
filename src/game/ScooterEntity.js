@@ -40,6 +40,11 @@ export class ScooterEntity {
     this.chassisGroup = new THREE.Group();
     this.leanGroup.add(this.chassisGroup);
 
+    // Attach riderGroup to root group (not leanGroup) so falling/standing/walking
+    // stay upright in road-plane coordinates while the bike tips independently
+    this.riderGroup = new THREE.Group();
+    this.group.add(this.riderGroup);
+
     this.frontForkGroup = new THREE.Group();
     this.frontForkGroup.position.set(0, 0.78, 0.78);
     this.chassisGroup.add(this.frontForkGroup);
@@ -60,13 +65,17 @@ export class ScooterEntity {
     this.boostTimer = 0;
     this.shieldTimer = 0;
     this.stunTimer = 0;
+    this.crashState = 'none'; // 'none' | 'falling' | 'settled' | 'getting_up' | 'walking_back' | 'mounting'
+    this.crashTimer = 0;
+    this.crashSide = 1;
+    this.recoveryGraceTimer = 0;
     this.heldItem = null;
     this.hasParcel = false;
     this.holdTime = 0;
 
     this.headSlot = new THREE.Group();
-    this.headSlot.position.set(0, 1.88, -0.02);
-    this.chassisGroup.add(this.headSlot);
+    this.headSlot.position.set(0, 0.66, 0.04);
+    this.riderParts = null;
 
     this.frontWheel = null;
     this.rearWheel = null;
@@ -254,29 +263,89 @@ export class ScooterEntity {
       this.frontForkGroup.add(grip, mirrorStem, mirrorHead);
     }
 
-    // Rider Torso, Arms, Legs & Chai Delivery Backpack
-    const jacketMat = new THREE.MeshStandardMaterial({ color: accentCol, roughness: 0.7 });
+    // Articulated Human Rider (pelvis, torso, shoulders, forearms, gloves, thighs, shins, shoes, helmet)
+    const jacketMat = new THREE.MeshStandardMaterial({ color: accentCol, roughness: 0.72 });
+    const stripMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
     const jeansMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+    const gloveMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 });
+    const shoeMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.85 });
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.3), jacketMat);
-    torso.position.set(0, 1.32, -0.14);
-    torso.rotation.x = 0.24;
-    this.chassisGroup.add(torso);
+    const hipsGroup = new THREE.Group();
+    hipsGroup.position.set(0, 0.94, -0.2);
+    this.riderGroup.add(hipsGroup);
 
-    for (const side of [-0.24, 0.24]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.52), jacketMat);
-      arm.position.set(side * 1.1, 1.32, 0.18);
-      arm.rotation.x = 0.35;
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.48, 0.16), jeansMat);
-      leg.position.set(side * 0.92, 0.72, -0.04);
-      leg.rotation.x = -0.35;
-      this.chassisGroup.add(arm, leg);
-    }
+    const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.16, 0.24), jeansMat);
+    hipsGroup.add(pelvis);
 
-    const bag = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.52, 0.36), paintMat);
-    bag.position.set(0, 1.36, -0.44);
-    bag.rotation.x = 0.2;
-    this.chassisGroup.add(bag);
+    const torsoPivot = new THREE.Group();
+    torsoPivot.position.set(0, 0.08, 0);
+    torsoPivot.rotation.x = 0.24;
+    hipsGroup.add(torsoPivot);
+
+    const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.17, 0.52, 10), jacketMat);
+    chest.position.set(0, 0.28, 0);
+    chest.scale.set(1.15, 1, 0.78);
+    const reflStrip = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.05, 0.26), stripMat);
+    reflStrip.position.set(0, 0.28, 0);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.12, 8), new THREE.MeshStandardMaterial({ color: 0xd9a077 }));
+    neck.position.set(0, 0.56, 0.02);
+    torsoPivot.add(chest, reflStrip, neck, this.headSlot);
+
+    const bag = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.46, 0.26), paintMat);
+    bag.position.set(0, 0.3, -0.24);
+    torsoPivot.add(bag);
+
+    const makeArm = (side) => {
+      const sh = new THREE.Group();
+      sh.position.set(side * 0.24, 0.46, 0.02);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.28, 8), jacketMat);
+      upper.position.set(0, -0.13, 0);
+      const elbow = new THREE.Group();
+      elbow.position.set(0, -0.26, 0);
+      const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.038, 0.26, 8), jacketMat);
+      fore.position.set(0, -0.12, 0);
+      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), gloveMat);
+      glove.position.set(0, -0.26, 0);
+      elbow.add(fore, glove);
+      sh.add(upper, elbow);
+      torsoPivot.add(sh);
+      return { sh, elbow };
+    };
+
+    const leftArm = makeArm(-1);
+    const rightArm = makeArm(1);
+    // Seated pose: arms reach forward to handlebars
+    leftArm.sh.rotation.set(-0.95, 0, -0.12);
+    leftArm.elbow.rotation.set(-0.55, 0, 0);
+    rightArm.sh.rotation.set(-0.95, 0, 0.12);
+    rightArm.elbow.rotation.set(-0.55, 0, 0);
+
+    const makeLeg = (side) => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.14, -0.02, 0.02);
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.058, 0.38, 8), jeansMat);
+      thigh.position.set(0, -0.18, 0);
+      const knee = new THREE.Group();
+      knee.position.set(0, -0.36, 0);
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.044, 0.38, 8), jeansMat);
+      shin.position.set(0, -0.18, 0);
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.22), shoeMat);
+      shoe.position.set(0, -0.39, 0.05);
+      knee.add(shin, shoe);
+      hip.add(thigh, knee);
+      hipsGroup.add(hip);
+      return { hip, knee };
+    };
+
+    const leftLeg = makeLeg(-1);
+    const rightLeg = makeLeg(1);
+    // Seated pose: knees bent onto footpegs
+    leftLeg.hip.rotation.set(-0.85, 0, -0.18);
+    leftLeg.knee.rotation.set(1.15, 0, 0);
+    rightLeg.hip.rotation.set(-0.85, 0, 0.18);
+    rightLeg.knee.rotation.set(1.15, 0, 0);
+
+    this.riderParts = { hipsGroup, torsoPivot, leftArm, rightArm, leftLeg, rightLeg };
 
     // Parcel indicator crown (visible when carrying parcel)
     this.parcelBadge = new THREE.Mesh(
@@ -408,13 +477,184 @@ export class ScooterEntity {
     this.suspVel += impulse;
   }
 
+  triggerCrash(side = 1) {
+    if (this.crashState !== 'none' || this.recoveryGraceTimer > 0) {
+      return false;
+    }
+    this.crashState = 'falling';
+    this.crashTimer = 0;
+    this.crashSide = side >= 0 ? 1 : -1;
+    this.stunTimer = 0;
+    this.angularVel = 0;
+    this.leanAngle = 0;
+    this.steerAngle = 0;
+    return true;
+  }
+
+  resetRecovery(x, z, heading) {
+    this.crashState = 'none';
+    this.crashTimer = 0;
+    this.stunTimer = 0;
+    this.speed = 0;
+    this.angularVel = 0;
+    this.leanAngle = 0;
+    this.leanGroup.rotation.z = 0;
+    this.leanGroup.position.y = 0;
+    this.riderGroup.position.set(0, 0, 0);
+    this.riderGroup.rotation.set(0, 0, 0);
+    if (this.riderParts) {
+      const rp = this.riderParts;
+      rp.hipsGroup.position.set(0, 0.94, -0.2);
+      rp.torsoPivot.rotation.set(0.24, 0, 0);
+      rp.leftArm.sh.rotation.set(-0.95, 0, -0.12);
+      rp.leftArm.elbow.rotation.set(-0.55, 0, 0);
+      rp.rightArm.sh.rotation.set(-0.95, 0, 0.12);
+      rp.rightArm.elbow.rotation.set(-0.55, 0, 0);
+      rp.leftLeg.hip.rotation.set(-0.85, 0, -0.18);
+      rp.leftLeg.knee.rotation.set(1.15, 0, 0);
+      rp.rightLeg.hip.rotation.set(-0.85, 0, 0.18);
+      rp.rightLeg.knee.rotation.set(1.15, 0, 0);
+    }
+    this.recoveryGraceTimer = 2.5;
+    if (typeof x === 'number' && typeof z === 'number') {
+      this.setPosition(x, z, heading ?? this.heading);
+    }
+  }
+
   updatePhysics(dt, input, bounds, world = null) {
     if (dt <= 0) return;
     if (this.boostTimer > 0) this.boostTimer -= dt;
     if (this.shieldTimer > 0) this.shieldTimer -= dt;
+    if (this.recoveryGraceTimer > 0) this.recoveryGraceTimer -= dt;
 
     // Frame-rate independent exponential damping helper
     const damp = (cur, target, lambda) => cur + (target - cur) * (1 - Math.exp(-lambda * dt));
+
+    // Handle Crash, Fall, and Recovery animation state machine
+    if (this.crashState !== 'none') {
+      this.crashTimer += dt;
+      this.speed *= Math.exp(-3.6 * dt);
+      this.x += Math.sin(this.heading) * this.speed * dt;
+      this.z += Math.cos(this.heading) * this.speed * dt;
+      if (bounds) {
+        this.x = Math.max(bounds.minX, Math.min(bounds.maxX, this.x));
+        this.z = Math.max(bounds.minZ, Math.min(bounds.maxZ, this.z));
+      }
+
+      const s = this.crashSide;
+      if (this.crashState === 'falling') {
+        const p = Math.min(1, this.crashTimer / 0.85);
+        const ease = 1 - Math.pow(1 - p, 2);
+        // Bike tips onto its side
+        this.leanGroup.rotation.z = damp(this.leanGroup.rotation.z, s * 1.25, 9);
+        this.leanGroup.position.y = ease * 0.22;
+        // Rider detaches and lands safely on the road beside the bike (world-aligned road plane)
+        this.riderGroup.position.set(s * ease * 1.65, Math.sin(p * Math.PI) * 0.45 + ease * 0.12, ease * 1.15);
+        this.riderGroup.rotation.set(-ease * 1.35, s * ease * 0.25, s * ease * 0.4);
+        if (this.riderParts) {
+          const rp = this.riderParts;
+          rp.hipsGroup.position.set(0, 0.78, -0.1);
+          rp.leftLeg.hip.rotation.set(-0.4, 0, -0.15);
+          rp.rightLeg.hip.rotation.set(-0.2, 0, 0.15);
+        }
+        if (this.crashTimer >= 0.85) {
+          this.crashState = 'settled';
+          this.crashTimer = 0;
+        }
+      } else if (this.crashState === 'settled') {
+        if (this.crashTimer >= 0.6) {
+          this.crashState = 'getting_up';
+          this.crashTimer = 0;
+        }
+      } else if (this.crashState === 'getting_up') {
+        const p = Math.min(1, this.crashTimer / 0.55);
+        this.riderGroup.position.set(s * 1.65, (1 - p) * 0.12, 1.15);
+        this.riderGroup.rotation.set(-(1 - p) * 1.35, s * (1 - p) * 0.25, s * (1 - p) * 0.4);
+        if (this.riderParts) {
+          const rp = this.riderParts;
+          rp.hipsGroup.position.set(0, 0.78, -0.1);
+          rp.torsoPivot.rotation.set(0.24 * (1 - p), 0, 0);
+          rp.leftLeg.hip.rotation.set(-0.85 * (1 - p), 0, -0.08);
+          rp.leftLeg.knee.rotation.set(1.15 * (1 - p), 0, 0);
+          rp.rightLeg.hip.rotation.set(-0.85 * (1 - p), 0, 0.08);
+          rp.rightLeg.knee.rotation.set(1.15 * (1 - p), 0, 0);
+          rp.leftArm.sh.rotation.set(-0.95 * (1 - p), 0, -0.15);
+          rp.leftArm.elbow.rotation.set(-0.55 * (1 - p), 0, 0);
+          rp.rightArm.sh.rotation.set(-0.95 * (1 - p), 0, 0.15);
+          rp.rightArm.elbow.rotation.set(-0.55 * (1 - p), 0, 0);
+        }
+        if (this.crashTimer >= 0.55) {
+          this.crashState = 'walking_back';
+          this.crashTimer = 0;
+        }
+      } else if (this.crashState === 'walking_back') {
+        const p = Math.min(1, this.crashTimer / 0.85);
+        const walkCycle = this.crashTimer * 10;
+        const stride = Math.sin(walkCycle) * 0.52;
+        const walkBob = Math.abs(Math.sin(walkCycle)) * 0.055;
+        this.riderGroup.position.set(s * (1 - p) * 1.65, walkBob, (1 - p) * 1.15);
+        this.riderGroup.rotation.set(0, -s * 0.7, 0);
+        if (this.riderParts) {
+          const rp = this.riderParts;
+          rp.hipsGroup.position.set(0, 0.78, -0.1);
+          rp.torsoPivot.rotation.set(0.08, 0, 0);
+          rp.leftLeg.hip.rotation.set(stride, 0, -0.05);
+          rp.leftLeg.knee.rotation.set(Math.max(0, -stride * 0.65), 0, 0);
+          rp.rightLeg.hip.rotation.set(-stride, 0, 0.05);
+          rp.rightLeg.knee.rotation.set(Math.max(0, stride * 0.65), 0, 0);
+          rp.leftArm.sh.rotation.set(-stride * 0.6, 0, -0.12);
+          rp.rightArm.sh.rotation.set(stride * 0.6, 0, 0.12);
+        }
+        // Bike rights itself safely onto both wheels
+        this.leanGroup.rotation.z = s * (1 - p) * 1.25;
+        this.leanGroup.position.y = (1 - p) * 0.22;
+        if (this.crashTimer >= 0.85) {
+          this.crashState = 'mounting';
+          this.crashTimer = 0;
+        }
+      } else if (this.crashState === 'mounting') {
+        const p = Math.min(1, this.crashTimer / 0.35);
+        this.riderGroup.position.set(0, Math.sin(p * Math.PI) * 0.22, 0);
+        this.riderGroup.rotation.set(0, -s * 0.7 * (1 - p), 0);
+        if (this.riderParts) {
+          const rp = this.riderParts;
+          rp.hipsGroup.position.set(0, 0.78 + p * 0.16, -0.1 - p * 0.1);
+          rp.torsoPivot.rotation.set(p * 0.24, 0, 0);
+          rp.leftLeg.hip.rotation.set(-p * 0.85, 0, -0.05 - p * 0.13);
+          rp.leftLeg.knee.rotation.set(p * 1.15, 0, 0);
+          rp.rightLeg.hip.rotation.set(-p * 0.85, 0, 0.05 + p * 0.13 + Math.sin(p * Math.PI) * 0.55);
+          rp.rightLeg.knee.rotation.set(p * 1.15, 0, 0);
+          rp.leftArm.sh.rotation.set(-p * 0.95, 0, -0.12);
+          rp.leftArm.elbow.rotation.set(-p * 0.55, 0, 0);
+          rp.rightArm.sh.rotation.set(-p * 0.95, 0, 0.12);
+          rp.rightArm.elbow.rotation.set(-p * 0.55, 0, 0);
+        }
+        if (this.crashTimer >= 0.35) {
+          // Place bike safely on nearby road and orient it along the road before returning control
+          let safeX = this.x;
+          let safeZ = this.z;
+          let safeHeading = this.heading;
+          if (world && world.roadSegments?.length) {
+            const snapped = world.snapToNearestRoad(this.x, this.z);
+            safeX = snapped.x;
+            safeZ = snapped.z;
+            if (snapped.seg) {
+              const sdx = snapped.seg.x2 - snapped.seg.x1;
+              const sdz = snapped.seg.z2 - snapped.seg.z1;
+              const fwdDot = Math.sin(this.heading) * sdx + Math.cos(this.heading) * sdz;
+              safeHeading = Math.atan2(fwdDot >= 0 ? sdx : -sdx, fwdDot >= 0 ? sdz : -sdz);
+            }
+          }
+          this.resetRecovery(safeX, safeZ, safeHeading);
+        }
+      }
+
+      const roadY = world?.roadTopY ?? 0.08;
+      this.group.position.set(this.x, roadY, this.z);
+      this.group.rotation.y = this.heading;
+      this.parcelBadge.visible = this.hasParcel;
+      return;
+    }
 
     let targetLean = 0;
     let targetSteer = 0;
@@ -497,6 +737,25 @@ export class ScooterEntity {
     this.chassisGroup.rotation.x = this.suspPitch;
     this.frontForkGroup.rotation.y = this.steerAngle;
 
+    // Sync seated riderGroup with bike lean & suspension while riding
+    this.riderGroup.position.set(0, this.chassisGroup.position.y, 0);
+    this.riderGroup.rotation.set(this.suspPitch, 0, this.leanAngle);
+
+    // Live seated rider posture: lean into turns, look into corners, subtle idle breathing
+    if (this.riderParts) {
+      const rp = this.riderParts;
+      const speedRatio = Math.min(1, Math.abs(this.speed) / this.maxSpeed);
+      const idleBreath = Math.abs(this.speed) < 0.6 ? Math.sin(performance.now() * 0.003) * 0.018 : 0;
+      rp.torsoPivot.rotation.x = 0.22 + speedRatio * 0.14 + this.suspPitch * 1.4 + idleBreath;
+      rp.torsoPivot.rotation.y = this.steerAngle * 0.45;
+      rp.torsoPivot.rotation.z = -this.leanAngle * 0.22;
+      rp.leftArm.sh.rotation.y = this.steerAngle * 0.45;
+      rp.rightArm.sh.rotation.y = this.steerAngle * 0.45;
+      // Real rider turns head slightly into the corner and keeps eyes level with the horizon
+      this.headSlot.rotation.y = this.steerAngle * 0.7;
+      this.headSlot.rotation.z = -this.leanAngle * 0.28;
+    }
+
     // Spin wheels proportionally to speed
     this.wheelSpin += (this.speed / 0.36) * dt;
     if (this.frontWheel) this.frontWheel.rotation.x = this.wheelSpin;
@@ -526,6 +785,10 @@ export class ScooterEntity {
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         this.heading += diff * (1 - Math.exp(-5.5 * dt));
+        this.angularVel *= Math.exp(-10 * dt);
+        this.leanAngle = damp(this.leanAngle, 0, 12);
+        this.leanGroup.rotation.z = this.leanAngle;
+        this.riderGroup.rotation.z = this.leanAngle;
         this.speed *= Math.exp(-0.9 * dt);
       }
     }

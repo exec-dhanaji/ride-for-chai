@@ -35,13 +35,18 @@ export class TrafficManager {
       const seg = segs[(i * 7) % segs.length];
       const t = 0.15 + ((i * 0.17) % 0.7);
       const dir = i % 2 === 0 ? 1 : -1;
+      const dx = seg.x2 - seg.x1;
+      const dz = seg.z2 - seg.z1;
+      const initHeading = Math.atan2(dir * dx, dir * dz);
+      const jitter = 0.9 + ((i % 5) * 0.05);
       const baseSpeed =
-        kind === 'bicycle' ? 6.5 :
+        (kind === 'bicycle' ? 6.5 :
         kind === 'bus' ? 11.5 :
         kind === 'truck' ? 12.0 :
         kind === 'rickshaw' ? 14.5 :
-        kind === 'bike' ? 18.5 : 17.5;
+        kind === 'bike' ? 18.5 : 17.5) * jitter;
 
+      const isHeavy = kind === 'bus' || kind === 'truck';
       this.vehicles.push({
         kind,
         mesh,
@@ -50,9 +55,20 @@ export class TrafficManager {
         dir,
         baseSpeed,
         speed: baseSpeed,
-        x: seg.x1 + (seg.x2 - seg.x1) * t,
-        z: seg.z1 + (seg.z2 - seg.z1) * t,
-        radius: kind === 'bus' || kind === 'truck' ? 3.8 : kind === 'bicycle' ? 1.3 : 2.1,
+        heading: initHeading,
+        accelRate: isHeavy ? 4.2 : kind === 'rickshaw' ? 6.8 : 9.2,
+        brakeRate: isHeavy ? 7.5 : kind === 'rickshaw' ? 11.5 : 14.5,
+        turnLerp: isHeavy ? 4.5 : 8.5,
+        safeGap: isHeavy ? 17 : kind === 'bike' ? 9.5 : 12.5,
+        overtakeOffset: 0,
+        avoidOffset: 0,
+        avoidHoldTimer: 0,
+        avoidDir: 1,
+        stuckTimer: 0,
+        crashStopTimer: 0,
+        x: seg.x1 + dx * t,
+        z: seg.z1 + dz * t,
+        radius: isHeavy ? 3.6 : kind === 'car' ? 2.0 : kind === 'rickshaw' ? 1.55 : kind === 'bike' ? 1.1 : 0.9,
       });
     }
 
@@ -75,8 +91,11 @@ export class TrafficManager {
       const nx = -dz / seg.len;
       const nz = dx / seg.len;
       const side = i % 2 === 0 ? 1 : -1;
-      const vx = (seg.x1 + seg.x2) * 0.5 + nx * side * (seg.halfW + 1.9);
-      const vz = (seg.z1 + seg.z2) * 0.5 + nz * side * (seg.halfW + 1.9);
+      // Designated vendor space behind the 1.4m sidewalk so pedestrians have clear room to pass
+      const vx = (seg.x1 + seg.x2) * 0.5 + nx * side * (seg.halfW + 3.2);
+      const vz = (seg.z1 + seg.z2) * 0.5 + nz * side * (seg.halfW + 3.2);
+      if (!this.world.isClearOfAllRoads(vx, vz, 1.2)) continue;
+      if (this.world.isInRespectZone?.(vx, vz)) continue;
 
       const g = new THREE.Group();
       g.position.set(vx, 0.24, vz);
@@ -105,12 +124,14 @@ export class TrafficManager {
         g.add(bulb);
       }
       g.add(cart, canopy);
+      this.world.obstacles?.push({ x: vx, z: vz, radius: 1.2, kind: 'vendor stall' });
       this.world.group.add(g);
     }
   }
 
   createVehicleMesh(kind, isNight) {
     const g = new THREE.Group();
+    g.rotation.order = 'YXZ';
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.85 });
     const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.1, metalness: 0.85 });
     const addWheels = (coords, r = 0.34, w = 0.18) => {
@@ -139,36 +160,72 @@ export class TrafficManager {
       addWheels([[0, 0.28, 0.95], [-0.68, 0.28, -0.82], [0.68, 0.28, -0.82]], 0.28, 0.15);
       g.add(body, roof, windshield);
     } else if (kind === 'bike') {
-      const frame = new THREE.Mesh(
-        new THREE.BoxGeometry(0.36, 0.55, 1.65),
-        new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.35, metalness: 0.65 })
-      );
-      frame.position.y = 0.68;
-      const rider = new THREE.Mesh(
-        new THREE.BoxGeometry(0.46, 0.72, 0.36),
-        new THREE.MeshStandardMaterial({ color: [0x3b82f6, 0xef4444, 0x10b981, 0xf59e0b][Math.floor(Math.random() * 4)], roughness: 0.75 })
-      );
-      rider.position.set(0, 1.22, -0.1);
+      const bikeColors = [0x1f2937, 0xb91c1c, 0x1d4ed8, 0x0f766e, 0xd97706];
+      const tankCol = bikeColors[Math.floor(Math.random() * bikeColors.length)];
+      const frameMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.45, metalness: 0.6 });
+      const tankMat = new THREE.MeshStandardMaterial({ color: tankCol, roughness: 0.3, metalness: 0.45 });
+      const jacketMat = new THREE.MeshStandardMaterial({ color: [0x334155, 0x1e3a8a, 0x7c2d12, 0x065f46][Math.floor(Math.random() * 4)], roughness: 0.78 });
+      const jeansMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+
+      const engine = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.38, 0.52), frameMat);
+      engine.position.set(0, 0.46, 0);
+      const tank = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.5), tankMat);
+      tank.position.set(0, 0.86, 0.22);
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.62), new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 }));
+      seat.position.set(0, 0.78, -0.28);
+      const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.72, 6), frameMat);
+      fork.position.set(0, 0.68, 0.62);
+      fork.rotation.x = -0.24;
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.64, 6), frameMat);
+      bar.rotation.z = Math.PI / 2;
+      bar.position.set(0, 1.02, 0.54);
+      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.1, 10), new THREE.MeshBasicMaterial({ color: 0xfff8d6 }));
+      lamp.rotation.x = Math.PI / 2;
+      lamp.position.set(0, 0.88, 0.74);
+
+      // Seated human rider with helmet, visor, arms to grips, legs to pegs
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.15, 0.48, 8), jacketMat);
+      torso.position.set(0, 1.18, -0.14);
+      torso.rotation.x = 0.26;
+      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 10), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 }));
+      helmet.position.set(0, 1.54, -0.05);
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.1, 0.1), glassMat);
+      visor.position.set(0, 1.54, 0.09);
+      for (const side of [-0.18, 0.18]) {
+        const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.035, 0.48, 6), jacketMat);
+        arm.position.set(side * 1.15, 1.16, 0.22);
+        arm.rotation.x = 1.05;
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.04, 0.52, 6), jeansMat);
+        leg.position.set(side * 0.95, 0.62, -0.06);
+        leg.rotation.x = -0.45;
+        g.add(arm, leg);
+      }
       addWheels([[0, 0.34, 0.72], [0, 0.34, -0.72]], 0.34, 0.12);
-      const plate = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.11, 0.02),
-        new THREE.MeshBasicMaterial({ color: 0xf8fafc })
-      );
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.11, 0.02), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
       plate.position.set(0, 0.62, -0.92);
-      g.add(frame, rider, plate);
+      g.add(engine, tank, seat, fork, bar, lamp, torso, helmet, visor, plate);
     } else if (kind === 'bicycle') {
-      const frame = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14, 0.45, 1.4),
-        new THREE.MeshStandardMaterial({ color: 0x374151, metalness: 0.5 })
-      );
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 1.35), new THREE.MeshStandardMaterial({ color: 0x374151, metalness: 0.5 }));
       frame.position.y = 0.58;
-      const rider = new THREE.Mesh(
-        new THREE.BoxGeometry(0.4, 0.68, 0.32),
-        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85 })
-      );
-      rider.position.set(0, 1.15, -0.1);
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.52, 6), new THREE.MeshStandardMaterial({ color: 0x9ca3af }));
+      bar.rotation.z = Math.PI / 2;
+      bar.position.set(0, 0.98, 0.48);
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.13, 0.46, 8), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85 }));
+      torso.position.set(0, 1.14, -0.1);
+      torso.rotation.x = 0.32;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), new THREE.MeshStandardMaterial({ color: 0xd9a077 }));
+      head.position.set(0, 1.46, 0);
+      for (const side of [-0.16, 0.16]) {
+        const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.44, 6), new THREE.MeshStandardMaterial({ color: 0xe2e8f0 }));
+        arm.position.set(side * 1.1, 1.1, 0.22);
+        arm.rotation.x = 1.1;
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 0.48, 6), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+        leg.position.set(side * 0.85, 0.58, -0.05);
+        leg.rotation.x = -0.35;
+        g.add(arm, leg);
+      }
       addWheels([[0, 0.34, 0.65], [0, 0.34, -0.65]], 0.34, 0.06);
-      g.add(frame, rider);
+      g.add(frame, bar, torso, head);
     } else if (kind === 'bus') {
       const lower = new THREE.Mesh(
         new THREE.BoxGeometry(2.5, 1.6, 7.6),
@@ -216,13 +273,30 @@ export class TrafficManager {
       g.add(body, cabin);
     }
 
-    // Taillights & Headlights
+    // Taillights, Headlights, Side Mirrors & MH 26 Plates
     const tl = new THREE.Mesh(
       new THREE.BoxGeometry(kind === 'bike' || kind === 'bicycle' ? 0.16 : 0.9, 0.12, 0.06),
       new THREE.MeshBasicMaterial({ color: 0xef4444 })
     );
     tl.position.set(0, 0.75, kind === 'bus' ? -3.82 : kind === 'car' ? -2.06 : -1.1);
     g.add(tl);
+
+    if (kind !== 'bicycle' && kind !== 'bike') {
+      const plateMat = new THREE.MeshBasicMaterial({ color: kind === 'rickshaw' || kind === 'bus' || kind === 'truck' ? 0xfacc15 : 0xf8fafc });
+      const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.03), plateMat);
+      rearPlate.position.set(0, 0.52, kind === 'bus' ? -3.82 : kind === 'car' ? -2.06 : -1.24);
+      g.add(rearPlate);
+
+      const mirrorMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.4 });
+      const mOffX = kind === 'bus' ? 1.32 : kind === 'truck' ? 1.15 : kind === 'car' ? 1.02 : 0.78;
+      const mOffZ = kind === 'bus' ? 3.55 : kind === 'truck' ? 2.65 : kind === 'car' ? 0.65 : 1.05;
+      const mOffY = kind === 'bus' ? 2.1 : kind === 'truck' ? 1.55 : kind === 'car' ? 1.12 : 1.28;
+      for (const side of [-1, 1]) {
+        const mir = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.08), mirrorMat);
+        mir.position.set(side * mOffX, mOffY, mOffZ);
+        g.add(mir);
+      }
+    }
 
     if (isNight) {
       const hl = new THREE.Mesh(
@@ -253,12 +327,15 @@ export class TrafficManager {
       const nz = dx / seg.len;
       const side = i % 2 === 0 ? 1 : -1;
       const t = 0.25 + ((i % 4) * 0.15);
-      const px = seg.x1 + dx * t + nx * side * (seg.halfW - 1.1);
-      const pz = seg.z1 + dz * t + nz * side * (seg.halfW - 1.1);
+      // Park in designated off-road shoulder bays (clear of drivable road and 1.4m sidewalk)
+      const px = seg.x1 + dx * t + nx * side * (seg.halfW + 2.8);
+      const pz = seg.z1 + dz * t + nz * side * (seg.halfW + 2.8);
+      if (!this.world.isClearOfAllRoads(px, pz, 0.9)) continue;
 
       const m = this.createVehicleMesh(kinds[i % kinds.length], isNight);
-      m.position.set(px, this.world.roadTopY, pz);
-      m.lookAt(px + dx * side, this.world.roadTopY, pz + dz * side);
+      m.position.set(px, 0.04, pz);
+      m.lookAt(px + dx * side, 0.04, pz + dz * side);
+      this.world.obstacles?.push({ x: px, z: pz, radius: 1.8, kind: 'parked vehicle' });
       this.world.group.add(m);
     }
   }
@@ -269,8 +346,11 @@ export class TrafficManager {
     for (let i = 0; i < this.world.landmarks.length; i += 2) {
       const lm = this.world.landmarks[i];
       const snapped = this.world.snapToNearestRoad(lm.x + 18, lm.z - 14);
+      const bx = snapped.x + (snapped.seg ? snapped.seg.halfW + 3.0 : 8.5);
+      const bz = snapped.z + (snapped.seg ? snapped.seg.halfW + 3.0 : 8.5);
+      if (!this.world.isClearOfAllRoads(bx, bz, 1.4)) continue;
       const g = new THREE.Group();
-      g.position.set(snapped.x + 5.5, 0.2, snapped.z + 5.5);
+      g.position.set(bx, 0.2, bz);
 
       const roof = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.22, 2.2), stopMat);
       roof.position.y = 2.6;
@@ -290,6 +370,7 @@ export class TrafficManager {
       bench.position.set(0, 0.45, -0.4);
       g.add(bench);
 
+      this.world.obstacles?.push({ x: bx, z: bz, radius: 2.5, kind: 'bus stop' });
       this.world.group.add(g);
     }
   }
@@ -352,46 +433,118 @@ export class TrafficManager {
   }
 
   update(dt, now) {
-    // Update moving traffic with left-side driving, signal braking, & safe spacing
+    // Update moving traffic with left-side driving, signal braking, overtaking & safe spacing
+    const damp = (cur, target, lambda) => cur + (target - cur) * (1 - Math.exp(-lambda * dt));
+
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       if (!v.seg) continue;
 
-      let desiredSpeed = v.baseSpeed;
+      if (v.crashStopTimer > 0) {
+        v.crashStopTimer -= dt;
+        v.speed = damp(v.speed, 0, v.brakeRate * 0.8);
+      } else {
+        let desiredSpeed = v.baseSpeed;
+        let wantOvertake = 0;
+        let wantAvoid = 0;
+        let atSignal = false;
 
-      // 1. Check red/yellow traffic signals near vehicle
-      for (const sig of this.world.trafficSignals) {
-        if (sig.state === 'red' || sig.state === 'yellow') {
-          const dSig = Math.hypot(v.x - sig.x, v.z - sig.z);
-          if (dSig < 20) {
-            desiredSpeed = 0;
-            break;
-          }
+        // Slow down in Respect Zones & near Speed Breakers
+        if (this.world.isInRespectZone?.(v.x, v.z)) {
+          desiredSpeed = Math.min(desiredSpeed, 9.5);
         }
-      }
-
-      // 2. Safe spacing behind player or other vehicles on the same segment & direction
-      if (desiredSpeed > 0 && this.playerRef) {
-        const dPlayer = Math.hypot(this.playerRef.x - v.x, this.playerRef.z - v.z);
-        if (dPlayer < 11) {
-          desiredSpeed = Math.min(desiredSpeed, 4);
-        }
-      }
-
-      if (desiredSpeed > 0) {
-        for (let j = 0; j < this.vehicles.length; j++) {
-          if (i === j) continue;
-          const other = this.vehicles[j];
-          if (other.seg === v.seg && other.dir === v.dir) {
-            const ahead = (other.t - v.t) * v.dir * v.seg.len;
-            if (ahead > 0 && ahead < 13) {
-              desiredSpeed = Math.min(desiredSpeed, other.speed * 0.8);
+        if (this.world.speedBreakers?.length) {
+          for (const sb of this.world.speedBreakers) {
+            if ((v.x - sb.x) ** 2 + (v.z - sb.z) ** 2 < 225) {
+              desiredSpeed = Math.min(desiredSpeed, 8.5);
+              break;
             }
           }
         }
+
+        const fwdX = Math.sin(v.heading);
+        const fwdZ = Math.cos(v.heading);
+
+        // 1. Check red/yellow traffic signals ONLY when approaching the signal
+        for (const sig of this.world.trafficSignals) {
+          if (sig.state === 'red' || sig.state === 'yellow') {
+            const sdx = sig.x - v.x;
+            const sdz = sig.z - v.z;
+            const dotSig = sdx * fwdX + sdz * fwdZ;
+            const stopDist = v.kind === 'bus' || v.kind === 'truck' ? 22 : 17;
+            if (dotSig > 3 && dotSig < stopDist && Math.hypot(sdx, sdz) < stopDist + 4) {
+              desiredSpeed = 0;
+              atSignal = true;
+              break;
+            }
+          }
+        }
+
+        // 2. Early player detection & persistent avoidance while overlapping/passing
+        if (v.avoidHoldTimer > 0) {
+          v.avoidHoldTimer -= dt;
+          wantAvoid = (v.avoidDir || 1) * 1.85;
+        }
+        if (desiredSpeed > 0 && this.playerRef) {
+          const pdx = this.playerRef.x - v.x;
+          const pdz = this.playerRef.z - v.z;
+          const dPlayer = Math.hypot(pdx, pdz);
+          const fwdDist = pdx * fwdX + pdz * fwdZ;
+          const signedLat = pdx * fwdZ - pdz * fwdX;
+          const latDist = Math.abs(signedLat);
+          if (dPlayer < 6.0 || (fwdDist > -1.0 && fwdDist < 16 && latDist < 3.4)) {
+            v.avoidDir = signedLat >= 0 ? -1 : 1;
+            wantAvoid = v.avoidDir * (dPlayer < 4.5 ? 2.0 : 1.45);
+            if (latDist < 2.2 && fwdDist > 0.5 && fwdDist < 11) {
+              desiredSpeed = Math.min(desiredSpeed, Math.max(5.5, Math.abs(this.playerRef.speed) * 0.85));
+            }
+          }
+        }
+
+        // 3. Safe spacing & careful overtaking of slower vehicles on wide roads
+        if (desiredSpeed > 0) {
+          for (let j = 0; j < this.vehicles.length; j++) {
+            if (i === j) continue;
+            const other = this.vehicles[j];
+            if (other.seg === v.seg && other.dir === v.dir) {
+              const ahead = (other.t - v.t) * v.dir * v.seg.len;
+              if (ahead > 0 && ahead < v.safeGap) {
+                const canOvertake =
+                  (v.kind === 'car' || v.kind === 'bike') &&
+                  v.seg.halfW >= 6.5 &&
+                  other.baseSpeed < v.baseSpeed * 0.75 &&
+                  ahead > 4.5;
+                if (canOvertake) {
+                  wantOvertake = v.dir * 2.1;
+                } else {
+                  desiredSpeed = Math.min(desiredSpeed, Math.max(0, other.speed * 0.82));
+                }
+              }
+            }
+          }
+        }
+
+        // Stuck detection: if blocked when not at a signal, steer aside and nudge past blockage
+        if (!atSignal && v.speed < 1.8) {
+          v.stuckTimer += dt;
+          if (v.stuckTimer > 1.35) {
+            wantAvoid = (i % 2 === 0 ? 1 : -1) * 1.8;
+            desiredSpeed = Math.max(desiredSpeed, v.baseSpeed * 0.6);
+            if (v.stuckTimer > 3.2) {
+              v.stuckTimer = 0;
+              this.pickNextSegment(v);
+            }
+          }
+        } else {
+          v.stuckTimer = 0;
+        }
+
+        v.overtakeOffset = damp(v.overtakeOffset, wantOvertake, 3.2);
+        v.avoidOffset = damp(v.avoidOffset, wantAvoid, 4.0);
+        const rate = desiredSpeed < v.speed ? v.brakeRate : v.accelRate;
+        v.speed = damp(v.speed, desiredSpeed, rate * 0.35);
       }
 
-      v.speed += (desiredSpeed - v.speed) * Math.min(1, dt * 4.5);
       v.t += (v.dir * v.speed * dt) / v.seg.len;
 
       if (v.t >= 1 || v.t <= 0) {
@@ -403,13 +556,25 @@ export class TrafficManager {
       const nx = -dz / v.seg.len;
       const nz = dx / v.seg.len;
 
-      // Left-side driving lane offset: -dir * (halfW * 0.44) along (nx, nz)
-      const laneOff = -v.dir * Math.max(2.0, v.seg.halfW * 0.44);
+      // Left-side driving lane offset: -dir * (halfW * 0.44) + smooth overtakeOffset + avoidOffset
+      const maxLaneShift = Math.max(0.5, v.seg.halfW - 1.5);
+      const rawOff = -v.dir * Math.max(2.0, v.seg.halfW * 0.44) + v.overtakeOffset + v.avoidOffset;
+      const laneOff = Math.max(-maxLaneShift, Math.min(maxLaneShift, rawOff));
       const px = v.seg.x1 + dx * v.t + nx * laneOff;
       const pz = v.seg.z1 + dz * v.t + nz * laneOff;
 
-      const tx = px + v.dir * dx;
-      const tz = pz + v.dir * dz;
+      const targetHeading = Math.atan2(v.dir * dx, v.dir * dz);
+      let hDiff = targetHeading - v.heading;
+      while (hDiff > Math.PI) hDiff -= Math.PI * 2;
+      while (hDiff < -Math.PI) hDiff += Math.PI * 2;
+      v.heading += hDiff * (1 - Math.exp(-v.turnLerp * dt));
+
+      // Two-wheelers lean naturally into turns (pure roll in YXZ order)
+      const targetLean = (v.kind === 'bike' || v.kind === 'bicycle') && v.speed > 4
+        ? Math.max(-0.24, Math.min(0.24, -hDiff * 0.55))
+        : 0;
+      v.leanAngle = damp(v.leanAngle || 0, targetLean, 9);
+
       v.x = px;
       v.z = pz;
 
@@ -417,8 +582,8 @@ export class TrafficManager {
       const visible = !this.playerRef || ((px - this.playerRef.x) ** 2 + (pz - this.playerRef.z) ** 2 < 440 * 440);
       v.mesh.visible = visible;
       if (visible) {
-        v.mesh.lookAt(tx, this.world.roadTopY, tz);
         v.mesh.position.set(px, this.world.roadTopY, pz);
+        v.mesh.rotation.set(0, v.heading, v.leanAngle);
       }
     }
 

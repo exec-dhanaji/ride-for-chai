@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>MH 26 Rider — Nanded City 3D</title>
-    <script type="module" crossorigin src="/assets/index-BLcSSU30.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DRvkHnN-.css">
+    <script type="module" crossorigin src="/assets/index-1OCGOcyh.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CG9MiuVa.css">
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
@@ -23,6 +23,7 @@
             </svg>
             <span id="view-360-label">360°</span>
           </button>
+          <button id="btn-recover-bike" class="view-360-btn hidden" type="button" title="Recover Rider & Bike to Road (R)">↻ Recover (R)</button>
         </div>
         <div class="route-search-bar">
           <input id="route-search-input" type="text" placeholder="Search Nanded area / road..." list="nanded-places-list" />
@@ -39,8 +40,8 @@
       <div class="hud-top-right">
         <div class="objective-card">
           <div class="obj-title" id="obj-title">FIND THE CHAI PARCEL</div>
-          <div class="obj-row"><span>Parcel:</span> <strong id="parcel-dist">-- m</strong></div>
-          <div class="obj-row"><span>Drop-off:</span> <strong id="dropoff-dist">-- m</strong></div>
+          <div class="obj-row"><span>Pick up at:</span> <strong id="parcel-dist">-- m</strong></div>
+          <div class="obj-row"><span>Deliver to:</span> <strong id="dropoff-dist">-- m</strong></div>
           <div class="obj-row"><span>Timer:</span> <strong id="match-timer">00:00</strong></div>
           <div class="obj-row"><span>Score / Hold:</span> <strong id="player-score">0</strong></div>
         </div>
@@ -53,6 +54,7 @@
           <span><b>Space</b> Hit / Throw</span>
           <span><b>C</b> Camera</span>
           <span><b>O</b> 360° View</span>
+          <span><b>G</b> Full Map</span>
           <span><b>H</b> Horn</span>
           <span><b>M</b> Mute</span>
           <span><b>P</b> Menu</span>
@@ -61,7 +63,8 @@
       </div>
 
       <div class="hud-bottom-right">
-        <canvas id="minimap" width="180" height="180"></canvas>
+        <button id="open-fullmap-btn" class="minimap-hint" type="button" title="Open Full Nanded MH-26 Map (G)">🗺 Full Map (G)</button>
+        <canvas id="minimap" width="180" height="180" title="Click to open full Nanded MH-26 Map (G)"></canvas>
       </div>
 
       <!-- Clickable Building Info Popup -->
@@ -96,6 +99,7 @@
           </div>
           <h1 id="game-title">RIDE FOR CHAI</h1>
           <p class="subtitle">Anand Nagar • Shrinagar • Baba Nagar • Vazirabad • Railway Station • Old Mondha • Degloor Naka</p>
+          <p class="small-note" style="margin-top:4px;opacity:0.85;">Road &amp; City Data: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;">© OpenStreetMap contributors (ODbL)</a></p>
         </div>
 
         <div class="menu-grid">
@@ -189,6 +193,29 @@
         <div class="menu-footer">
           <button id="start-btn" class="btn primary big">START RIDE IN NANDED</button>
         </div>
+      </div>
+    </div>
+
+    <!-- Full Interactive Nanded MH-26 Map Modal (Google Maps Style) -->
+    <div id="fullmap-modal" class="modal-backdrop hidden">
+      <div class="fullmap-card">
+        <div class="fullmap-toolbar">
+          <div class="fullmap-title">NANDED CITY (MH-26) · RIDER MAP</div>
+          <div class="fullmap-controls">
+            <input id="fullmap-search" type="text" placeholder="Search Nanded landmark or road..." list="nanded-places-list" />
+            <button id="fullmap-center-btn" class="btn small secondary" type="button">📍 My Location</button>
+            <button id="fullmap-clear-btn" class="btn small" type="button">Clear Route</button>
+            <button id="fullmap-close-btn" class="btn small" type="button">✕ Close</button>
+          </div>
+        </div>
+        <div class="fullmap-canvas-wrap">
+          <canvas id="fullmap-canvas"></canvas>
+          <div class="fullmap-zoom-stack">
+            <button id="fullmap-zoom-in" class="btn small" type="button">+</button>
+            <button id="fullmap-zoom-out" class="btn small" type="button">−</button>
+          </div>
+        </div>
+        <div id="fullmap-route-info" class="fullmap-footer">Click any landmark or road on the Nanded map to navigate · Drag to pan · Scroll to zoom · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;">© OpenStreetMap contributors</a></div>
       </div>
     </div>
 

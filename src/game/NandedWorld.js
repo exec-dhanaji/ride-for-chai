@@ -53,6 +53,7 @@ export class NandedWorld {
     this.landmarks = [];
     this.roads = [];
     this.railways = [];
+    this.water = [];
     this.roadSegments = [];
     this.driveableSegments = [];
     this.trafficSignals = [];
@@ -62,6 +63,8 @@ export class NandedWorld {
     this.roadGrid = new Map();
     this.trafficManager = null;
     this.buildingPickables = [];
+    this.obstacles = [];
+    this.obstacleGrid = new Map();
     this.respectZones = [];
     this.liveHoardings = [];
     this.animatedProps = [];
@@ -95,12 +98,15 @@ export class NandedWorld {
     }
     this.roads = mapData.roads || [];
     this.railways = mapData.railways || [];
+    this.water = mapData.water || [];
+    this.campuses = mapData.campuses || {};
+    this.campusBuildingMeshes = [];
     if (mapData.meta?.boundsMeters) {
       this.bounds = mapData.meta.boundsMeters;
     }
 
     this.buildGround(isNight);
-    this.buildGodavariRiver();
+    this.buildGodavariRiver(mapData.water || []);
     this.buildCementRoads(this.roads, isNight);
     this.buildRoadSpatialGrid();
     this.buildRoadGraph();
@@ -108,6 +114,7 @@ export class NandedWorld {
     this.buildIndianRoadDetails(isNight);
     this.buildRailways();
     this.buildBuildings(mapData.buildings || [], isNight);
+    this.buildGovtPolytechnicCampus(this.campuses?.govtPolytechnic, isNight);
     this.buildTrees();
     this.buildRoadLamps(isNight);
     this.buildUtilityWires();
@@ -122,6 +129,7 @@ export class NandedWorld {
     this.trafficManager = new TrafficManager(this);
     this.trafficManager.build(isNight);
     this.traffic = this.trafficManager.vehicles;
+    this.buildObstacleSpatialGrid();
   }
 
   buildFallbackMap() {
@@ -135,13 +143,26 @@ export class NandedWorld {
         points: [[lms[i].x, lms[i].z], [lms[i + 1].x, lms[i + 1].z]],
       });
     }
+    // Cross-links for connected fallback network
+    for (let i = 0; i < lms.length - 3; i += 2) {
+      roads.push({
+        name: `${lms[i].name} Link`,
+        kind: 'secondary',
+        width: 12,
+        points: [[lms[i].x, lms[i].z], [lms[i + 3].x, lms[i + 3].z]],
+      });
+    }
+    const railways = [{
+      name: 'Nanded Rail Line',
+      points: [[-1800, -350], [470, -165], [1800, 120]],
+    }];
     const buildings = [];
     for (let i = 0; i < 400; i++) {
       const x = (Math.random() - 0.5) * 3200;
       const z = (Math.random() - 0.5) * 4400;
       buildings.push([x, z, 12 + Math.random() * 18, 12 + Math.random() * 18, 8 + Math.random() * 16]);
     }
-    return { landmarks: lms, roads, buildings };
+    return { landmarks: lms, roads, railways, buildings, water: [] };
   }
 
   createGroundTexture(isNight) {
@@ -185,7 +206,7 @@ export class NandedWorld {
     this.group.add(ground);
   }
 
-  buildGodavariRiver() {
+  buildGodavariRiver(waterWays = []) {
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 256;
@@ -201,24 +222,91 @@ export class NandedWorld {
     this.waterTex.wrapT = THREE.RepeatWrapping;
     this.waterTex.repeat.set(45, 3);
 
+    const waterMat = new THREE.MeshStandardMaterial({
+      map: this.waterTex,
+      roughness: 0.18,
+      metalness: 0.35,
+      side: THREE.DoubleSide,
+    });
+
+    if (waterWays.length > 0) {
+      // Render real OpenStreetMap Godavari river / water bodies
+      const wPos = [];
+      const wNorm = [];
+      const wUv = [];
+      const wIdx = [];
+      let wVert = 0;
+
+      for (const way of waterWays) {
+        const pts = way.points;
+        if (!pts || pts.length < 2) continue;
+
+        // If closed polygon, triangulate with ShapeGeometry; otherwise extrude wide river ribbon
+        const first = pts[0];
+        const last = pts[pts.length - 1];
+        const isClosed = pts.length >= 4 && Math.hypot(first[0] - last[0], first[1] - last[1]) < 15;
+
+        if (isClosed) {
+          const shape = new THREE.Shape();
+          shape.moveTo(pts[0][0], -pts[0][1]);
+          for (let i = 1; i < pts.length; i++) {
+            shape.lineTo(pts[i][0], -pts[i][1]);
+          }
+          const geo = new THREE.ShapeGeometry(shape);
+          const m = new THREE.Mesh(geo, waterMat);
+          m.rotation.x = -Math.PI / 2;
+          m.position.y = 0.03;
+          m.receiveShadow = true;
+          this.group.add(m);
+        } else {
+          const halfRiverW = 52;
+          for (let i = 0; i < pts.length - 1; i++) {
+            const [x1, z1] = pts[i];
+            const [x2, z2] = pts[i + 1];
+            const dx = x2 - x1;
+            const dz = z2 - z1;
+            const len = Math.hypot(dx, dz);
+            if (len < 1) continue;
+            const nx = (-dz / len) * halfRiverW;
+            const nz = (dx / len) * halfRiverW;
+            const y = 0.03;
+            wPos.push(
+              x1 + nx, y, z1 + nz,
+              x1 - nx, y, z1 - nz,
+              x2 + nx, y, z2 + nz,
+              x2 - nx, y, z2 - nz
+            );
+            wNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+            wUv.push(0, 0, 1, 0, 0, len / 40, 1, len / 40);
+            wIdx.push(wVert, wVert + 1, wVert + 2, wVert + 1, wVert + 3, wVert + 2);
+            wVert += 4;
+          }
+        }
+      }
+
+      if (wPos.length) {
+        const wGeo = new THREE.BufferGeometry();
+        wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
+        wGeo.setAttribute('normal', new THREE.Float32BufferAttribute(wNorm, 3));
+        wGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wUv, 2));
+        wGeo.setIndex(wIdx);
+        const wMesh = new THREE.Mesh(wGeo, waterMat);
+        wMesh.receiveShadow = true;
+        this.group.add(wMesh);
+      }
+      return;
+    }
+
     const riverGroup = new THREE.Group();
     riverGroup.position.set(0, 0.02, 1650);
     riverGroup.rotation.z = 0;
     riverGroup.rotation.y = -0.08;
 
-    const river = new THREE.Mesh(
-      new THREE.PlaneGeometry(6000, 150),
-      new THREE.MeshStandardMaterial({
-        map: this.waterTex,
-        roughness: 0.18,
-        metalness: 0.35,
-      })
-    );
+    const river = new THREE.Mesh(new THREE.PlaneGeometry(6000, 150), waterMat);
     river.rotation.x = -Math.PI / 2;
     river.receiveShadow = true;
     riverGroup.add(river);
 
-    // 3D Stone Ghat Embankments along both banks
     const ghatMat = new THREE.MeshStandardMaterial({ color: 0x9b8f7a, roughness: 0.9 });
     for (const side of [-1, 1]) {
       const bank = new THREE.Mesh(new THREE.BoxGeometry(6000, 1.4, 10), ghatMat);
@@ -355,9 +443,16 @@ export class NandedWorld {
         const dx = x2 - x1;
         const dz = z2 - z1;
         const len = Math.hypot(dx, dz);
-        if (len < 1.0) continue;
+        if (len < 0.5 || len > 1200) continue;
 
-        const seg = { x1, z1, x2, z2, len, halfW, isMajor };
+        const seg = {
+          x1, z1, x2, z2, len, halfW, isMajor,
+          oneway: road.oneway || null,
+          access: road.access || null,
+          bridge: Boolean(road.bridge),
+          nodeIdA: road.nodeIds?.[i] ?? null,
+          nodeIdB: road.nodeIds?.[i + 1] ?? null,
+        };
         this.roadSegments.push(seg);
         if (isMajor && len > 18) {
           this.driveableSegments.push(seg);
@@ -368,9 +463,9 @@ export class NandedWorld {
         const nx = -dirZ;
         const nz = dirX;
 
-        // 3D Raised Curbs / Sidewalks on left (+nx) and right (-nx)
-        const curbTopY = isMajor ? 0.24 : 0.16;
-        const curbBotY = 0.04;
+        // Sidewalk / Curb border (kept just below road asphalt Y so intersections stay clean!)
+        const curbTopY = 0.05;
+        const curbBotY = 0.01;
         for (const side of [1, -1]) {
           const inOff = side * halfW;
           const outOff = side * curbOuterW;
@@ -407,11 +502,11 @@ export class NandedWorld {
         roadIdx.push(roadVert, roadVert + 1, roadVert + 2, roadVert + 1, roadVert + 3, roadVert + 2);
         roadVert += 4;
 
-        // 3D Center Median Divider on wide trunk/primary roads
-        if (hasMedian && len > 14) {
+        // 3D Center Median Divider on wide trunk/primary roads (trimmed clear of intersections)
+        const trim = halfW + 3.5;
+        if (hasMedian && len > trim * 2 + 6) {
           const mw = 0.42;
           const myTop = ry + 0.28;
-          const trim = 1.8;
           const mx1 = x1 + dirX * trim;
           const mz1 = z1 + dirZ * trim;
           const mx2 = x2 - dirX * trim;
@@ -573,6 +668,11 @@ export class NandedWorld {
     const bedIdx = [];
     let bedVert = 0;
 
+    const railPos = [];
+    const railNorm = [];
+    const railIdx = [];
+    let railVert = 0;
+
     for (const rail of this.railways) {
       const pts = rail.points;
       for (let i = 0; i < pts.length - 1; i++) {
@@ -583,9 +683,12 @@ export class NandedWorld {
         const len = Math.hypot(dx, dz);
         if (len < 1) continue;
         this.railSegments.push({ x1, z1, x2, z2, len });
-        const nx = (-dz / len) * 2.4;
-        const nz = (dx / len) * 2.4;
-        const y = 0.11;
+        const ux = -dz / len;
+        const uz = dx / len;
+        const nx = ux * 2.1;
+        const nz = uz * 2.1;
+        // Crushed-stone ballast bed kept below roadTopY (0.08) so level crossings stay clean
+        const y = 0.045;
         bedPos.push(
           x1 + nx, y, z1 + nz,
           x1 - nx, y, z1 - nz,
@@ -595,6 +698,25 @@ export class NandedWorld {
         bedNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
         bedIdx.push(bedVert, bedVert + 1, bedVert + 2, bedVert + 1, bedVert + 3, bedVert + 2);
         bedVert += 4;
+
+        // Two steel rails (Indian Broad Gauge 1.676m)
+        const ry = 0.095;
+        const rw = 0.09;
+        for (const side of [-0.84, 0.84]) {
+          const cx1 = x1 + ux * side;
+          const cz1 = z1 + uz * side;
+          const cx2 = x2 + ux * side;
+          const cz2 = z2 + uz * side;
+          railPos.push(
+            cx1 + ux * rw, ry, cz1 + uz * rw,
+            cx1 - ux * rw, ry, cz1 - uz * rw,
+            cx2 + ux * rw, ry, cz2 + uz * rw,
+            cx2 - ux * rw, ry, cz2 - uz * rw
+          );
+          railNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+          railIdx.push(railVert, railVert + 1, railVert + 2, railVert + 1, railVert + 3, railVert + 2);
+          railVert += 4;
+        }
       }
     }
 
@@ -603,26 +725,133 @@ export class NandedWorld {
       geo.setAttribute('position', new THREE.Float32BufferAttribute(bedPos, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(bedNorm, 3));
       geo.setIndex(bedIdx);
-      this.group.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x4b4238, side: THREE.DoubleSide })));
+      this.group.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x8c8275, roughness: 0.95, side: THREE.DoubleSide })));
     }
 
-    // Animated Indian Express Train running on a Nanded rail segment
+    if (railPos.length) {
+      const rGeo = new THREE.BufferGeometry();
+      rGeo.setAttribute('position', new THREE.Float32BufferAttribute(railPos, 3));
+      rGeo.setAttribute('normal', new THREE.Float32BufferAttribute(railNorm, 3));
+      rGeo.setIndex(railIdx);
+      this.group.add(new THREE.Mesh(rGeo, new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.85, side: THREE.DoubleSide })));
+    }
+
+    // Concrete Sleepers (ties) & Indian Railways OHE Catenary Masts (kept clear of road crossings)
+    const sleeperPts = [];
+    const mastPts = [];
+    for (const seg of this.railSegments) {
+      const step = 1.4;
+      const count = Math.floor(seg.len / step);
+      const dx = seg.x2 - seg.x1;
+      const dz = seg.z2 - seg.z1;
+      const angle = Math.atan2(dx, dz);
+      const nx = -dz / seg.len;
+      const nz = dx / seg.len;
+      for (let s = 0; s < count && sleeperPts.length < 2200; s++) {
+        const t = (s + 0.5) / Math.max(1, count);
+        const sx = seg.x1 + dx * t;
+        const sz = seg.z1 + dz * t;
+        if (!this.isClearOfAllRoads(sx, sz, -0.6)) continue; // keep road level crossings clean!
+        sleeperPts.push({ x: sx, z: sz, angle });
+        if (s % 35 === 0 && mastPts.length < 120) {
+          const mx = sx + nx * 2.4;
+          const mz = sz + nz * 2.4;
+          if (this.isClearOfAllRoads(mx, mz, 0.2)) {
+            mastPts.push({ x: mx, z: mz, angle });
+          }
+        }
+      }
+    }
+
+    const dummy = new THREE.Object3D();
+    if (sleeperPts.length) {
+      const sleeperInst = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(2.5, 0.08, 0.24),
+        new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.92 }),
+        sleeperPts.length
+      );
+      sleeperPts.forEach((p, idx) => {
+        dummy.position.set(p.x, 0.06, p.z);
+        dummy.rotation.set(0, p.angle, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        sleeperInst.setMatrixAt(idx, dummy.matrix);
+      });
+      sleeperInst.instanceMatrix.needsUpdate = true;
+      this.group.add(sleeperInst);
+    }
+
+    if (mastPts.length) {
+      const mastInst = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(0.22, 6.4, 0.22),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.45, metalness: 0.7 }),
+        mastPts.length
+      );
+      mastInst.castShadow = true;
+      const armInst = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(2.6, 0.14, 0.14),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.45, metalness: 0.7 }),
+        mastPts.length
+      );
+      mastPts.forEach((p, idx) => {
+        dummy.position.set(p.x, 3.2, p.z);
+        dummy.rotation.set(0, p.angle, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        mastInst.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(p.x - Math.cos(p.angle) * 1.1, 5.9, p.z + Math.sin(p.angle) * 1.1);
+        dummy.updateMatrix();
+        armInst.setMatrixAt(idx, dummy.matrix);
+      });
+      mastInst.instanceMatrix.needsUpdate = true;
+      armInst.instanceMatrix.needsUpdate = true;
+      this.group.add(mastInst, armInst);
+    }
+
+    // Animated Indian Express Train (WAP-7 style Loco + LHB Coaches)
     if (this.railSegments.length) {
       const seg = this.railSegments.reduce((a, b) => (b.len > a.len ? b : a), this.railSegments[0]);
       const trainGroup = new THREE.Group();
-      const loco = new THREE.Mesh(
-        new THREE.BoxGeometry(2.8, 3.4, 9.0),
-        new THREE.MeshLambertMaterial({ color: 0xd62828 })
+      const locoBody = new THREE.Mesh(
+        new THREE.BoxGeometry(2.85, 3.2, 9.6),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
       );
-      loco.position.set(0, 1.8, 6);
-      trainGroup.add(loco);
-      for (let c = 0; c < 3; c++) {
+      locoBody.position.set(0, 1.85, 6);
+      const locoStripe = new THREE.Mesh(
+        new THREE.BoxGeometry(2.9, 0.9, 9.65),
+        new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 })
+      );
+      locoStripe.position.set(0, 1.35, 6);
+      const locoGlass = new THREE.Mesh(
+        new THREE.BoxGeometry(2.2, 0.75, 0.1),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.1, metalness: 0.85 })
+      );
+      locoGlass.position.set(0, 2.55, 10.82);
+      const locoLamp = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xfef08a })
+      );
+      locoLamp.position.set(0, 1.9, 10.85);
+      trainGroup.add(locoBody, locoStripe, locoGlass, locoLamp);
+
+      for (let c = 0; c < 4; c++) {
         const coach = new THREE.Mesh(
-          new THREE.BoxGeometry(2.7, 3.2, 10.5),
-          new THREE.MeshLambertMaterial({ color: 0x1d4ed8 })
+          new THREE.BoxGeometry(2.75, 3.1, 10.6),
+          new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45 })
         );
-        coach.position.set(0, 1.7, -5.5 - c * 11.2);
-        trainGroup.add(coach);
+        coach.position.set(0, 1.8, -5.5 - c * 11.2);
+        const roof = new THREE.Mesh(
+          new THREE.BoxGeometry(2.78, 0.35, 10.62),
+          new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5 })
+        );
+        roof.position.set(0, 3.45, -5.5 - c * 11.2);
+        const winBand = new THREE.Mesh(
+          new THREE.BoxGeometry(2.8, 0.7, 9.6),
+          new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.2, metalness: 0.7 })
+        );
+        winBand.position.set(0, 2.25, -5.5 - c * 11.2);
+        trainGroup.add(coach, roof, winBand);
       }
       this.group.add(trainGroup);
       this.train = { mesh: trainGroup, seg, t: 0.2, dir: 1, speed: 22 };
@@ -633,19 +862,23 @@ export class NandedWorld {
     const segs = this.driveableSegments;
     if (!segs.length) return;
     const pts = [];
-    for (let i = 0; i < segs.length; i += 4) {
+    for (let i = 0; i < segs.length; i += 3) {
       const seg = segs[i];
       const dx = seg.x2 - seg.x1;
       const dz = seg.z2 - seg.z1;
       const nx = -dz / seg.len;
       const nz = dx / seg.len;
-      const side = (i % 2 === 0 ? 1 : -1) * (seg.halfW + 3.0);
-      pts.push({
-        x: (seg.x1 + seg.x2) * 0.5 + nx * side,
-        z: (seg.z1 + seg.z2) * 0.5 + nz * side,
-      });
+      // Place trees well outside the 1.4m sidewalk + branch clearance (4.4m from road edge)
+      const side = (i % 2 === 0 ? 1 : -1) * (seg.halfW + 4.4);
+      const tx = (seg.x1 + seg.x2) * 0.5 + nx * side;
+      const tz = (seg.z1 + seg.z2) * 0.5 + nz * side;
+      if (this.isClearOfAllRoads(tx, tz, 1.4)) {
+        pts.push({ x: tx, z: tz });
+        this.obstacles.push({ x: tx, z: tz, radius: 1.1, kind: 'tree' });
+      }
       if (pts.length >= 220) break;
     }
+    if (!pts.length) return;
 
     const trunkInst = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.24, 0.42, 3.2, 8),
@@ -693,12 +926,190 @@ export class NandedWorld {
     this.group.add(trunkInst, crownInst, upperCrownInst);
   }
 
+  placeGroupOffRoad(g, x, z, clearance = 14, halfSpan = 14) {
+    const snapped = this.snapToNearestRoad(x, z);
+    const seg = snapped.seg;
+    if (!seg) {
+      g.position.set(x, 0, z - clearance);
+      return;
+    }
+    const dx = seg.x2 - seg.x1;
+    const dz = seg.z2 - seg.z1;
+    const len = seg.len || 1;
+    const tx = dx / len;
+    const tz = dz / len;
+    const nx = -tz;
+    const nz = tx;
+    const rx = snapped.roadX ?? snapped.x;
+    const rz = snapped.roadZ ?? snapped.z;
+
+    for (const extra of [0, 8, 16, 24]) {
+      const dist = seg.halfW + clearance + extra;
+      for (const side of [1, -1]) {
+        const px = rx + nx * side * dist;
+        const pz = rz + nz * side * dist;
+        const clear =
+          this.isClearOfAllRoads(px, pz, clearance * 0.45) &&
+          this.isClearOfAllRoads(px - tx * halfSpan, pz - tz * halfSpan, clearance * 0.35) &&
+          this.isClearOfAllRoads(px + tx * halfSpan, pz + tz * halfSpan, clearance * 0.35);
+        if (clear) {
+          g.position.set(px, 0, pz);
+          g.lookAt(rx, 0, rz);
+          return;
+        }
+      }
+    }
+    g.position.set(rx + nx * (seg.halfW + clearance + 16), 0, rz + nz * (seg.halfW + clearance + 16));
+    g.lookAt(rx, 0, rz);
+  }
+
+  buildGovtPolytechnicCampus(campus, isNight) {
+    if (!campus || !campus.boundary || campus.boundary.length < 3) return;
+    const g = new THREE.Group();
+
+    // 1. Exact OSM campus boundary ground pad (kept below service roads)
+    const groundShape = new THREE.Shape();
+    campus.boundary.forEach(([px, pz], idx) => {
+      if (idx === 0) groundShape.moveTo(px, -pz);
+      else groundShape.lineTo(px, -pz);
+    });
+    groundShape.closePath();
+    const groundGeo = new THREE.ShapeGeometry(groundShape);
+    const groundMesh = new THREE.Mesh(
+      groundGeo,
+      new THREE.MeshStandardMaterial({
+        color: isNight ? 0x1e293b : 0xdbe7d3,
+        roughness: 0.96,
+      })
+    );
+    groundMesh.rotation.x = -Math.PI / 2;
+    groundMesh.position.y = 0.025;
+    groundMesh.receiveShadow = true;
+    g.add(groundMesh);
+
+    // 2. Compound wall along campus boundary (leaving gate open near entrance)
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: isNight ? 0x475569 : 0xe5dccb,
+      roughness: 0.9,
+    });
+    const [ex, ez] = campus.entrance || [0, 0];
+    for (let i = 0; i < campus.boundary.length - 1; i++) {
+      const [x1, z1] = campus.boundary[i];
+      const [x2, z2] = campus.boundary[i + 1];
+      const mx = (x1 + x2) * 0.5;
+      const mz = (z1 + z2) * 0.5;
+      if (Math.hypot(mx - ex, mz - ez) < 16) continue;
+      const len = Math.hypot(x2 - x1, z2 - z1);
+      if (len < 2) continue;
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.0, len), wallMat);
+      wall.position.set(mx, 1.0, mz);
+      wall.lookAt(x2, 1.0, z2);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      g.add(wall);
+    }
+
+    // 3. Real entrance gate arch at Veer Savarkar Marg access road
+    if (campus.entrance) {
+      const gate = new THREE.Group();
+      gate.position.set(ex, 0, ez);
+      const pillarMat = new THREE.MeshStandardMaterial({ color: isNight ? 0x64748b : 0xf1f5f9, roughness: 0.7 });
+      const pL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 6.2, 1.1), pillarMat);
+      pL.position.set(0, 3.1, -5.2);
+      const pR = new THREE.Mesh(new THREE.BoxGeometry(1.1, 6.2, 1.1), pillarMat);
+      pR.position.set(0, 3.1, 5.2);
+      const beam = new THREE.Mesh(
+        new THREE.BoxGeometry(1.3, 1.5, 12.2),
+        new THREE.MeshStandardMaterial({ color: 0x065f46, roughness: 0.6 })
+      );
+      beam.position.set(0, 6.0, 0);
+      const signTex = this.makeSignTexture('GOVERNMENT POLYTECHNIC, NANDED', 'VEER SAVARKAR MARG · ESTD. 1964', '#065f46', '#fef08a');
+      const signMat = new THREE.MeshBasicMaterial({ map: signTex });
+      const signF = new THREE.Mesh(new THREE.PlaneGeometry(10.8, 1.3), signMat);
+      signF.position.set(0.68, 6.0, 0);
+      signF.rotation.y = Math.PI / 2;
+      const signB = new THREE.Mesh(new THREE.PlaneGeometry(10.8, 1.3), signMat);
+      signB.position.set(-0.68, 6.0, 0);
+      signB.rotation.y = -Math.PI / 2;
+      gate.add(pL, pR, beam, signF, signB);
+      g.add(gate);
+    }
+
+    // 4. Exact OSM building=college footprints extruded in place
+    const bldMat = new THREE.MeshStandardMaterial({
+      color: isNight ? 0x475569 : 0xe2d9c8,
+      map: this.createBuildingTexture(isNight, 'concrete'),
+      roughness: 0.84,
+    });
+    const roofMat = new THREE.MeshStandardMaterial({
+      color: isNight ? 0x334155 : 0x94a3b8,
+      roughness: 0.9,
+    });
+    for (const cb of campus.buildings || []) {
+      if (!cb.points || cb.points.length < 3) continue;
+      const shape = new THREE.Shape();
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      cb.points.forEach(([px, pz], idx) => {
+        if (px < minX) minX = px; if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
+        if (idx === 0) shape.moveTo(px, -pz);
+        else shape.lineTo(px, -pz);
+      });
+      shape.closePath();
+      const h = cb.height || 10.5;
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false });
+      const mesh = new THREE.Mesh(geo, [bldMat, roofMat]);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      const cx = (minX + maxX) * 0.5;
+      const cz = (minZ + maxZ) * 0.5;
+      const w = Math.max(4, maxX - minX);
+      const d = Math.max(4, maxZ - minZ);
+      mesh.userData.buildingInfo = {
+        label: `Government Polytechnic Campus Block (OSM #${cb.id})`,
+        style: 'concrete',
+        h,
+        w,
+        d,
+        cx,
+        cz,
+      };
+      this.obstacles.push({ x: cx, z: cz, halfW: w * 0.5, halfD: d * 0.5, kind: 'building' });
+      this.campusBuildingMeshes.push(mesh);
+      g.add(mesh);
+    }
+
+    // 5. Exact OSM Water Tower (man_made=water_tower)
+    if (campus.waterTower && campus.waterTower.length >= 4) {
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const [px, pz] of campus.waterTower) {
+        if (px < minX) minX = px; if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
+      }
+      const wx = (minX + maxX) * 0.5;
+      const wz = (minZ + maxZ) * 0.5;
+      const rad = Math.max(2.5, Math.min(6, (maxX - minX) * 0.5));
+      const towerMat = new THREE.MeshStandardMaterial({ color: isNight ? 0x64748b : 0xcbd5e1, roughness: 0.7 });
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.55, rad * 0.7, 13, 12), towerMat);
+      leg.position.set(wx, 6.5, wz);
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad * 0.92, 4.5, 16), towerMat);
+      tank.position.set(wx, 15.2, wz);
+      leg.castShadow = true;
+      tank.castShadow = true;
+      this.obstacles.push({ x: wx, z: wz, radius: rad + 0.5, kind: 'building' });
+      g.add(leg, tank);
+    }
+
+    this.group.add(g);
+  }
+
   buildSpecialDistricts(isNight) {
     // 1. HAZUR SAHIB NANDED RAILWAY STATION (NED)
     const stLm = this.landmarks.find((l) => l.id === 'railway_station');
     if (stLm) {
       const g = new THREE.Group();
-      g.position.set(stLm.x, 0, stLm.z - 16);
+      this.placeGroupOffRoad(g, stLm.x, stLm.z, 16);
 
       const mainHall = new THREE.Mesh(
         new THREE.BoxGeometry(34, 8.5, 14),
@@ -729,7 +1140,7 @@ export class NandedWorld {
     const hospLm = this.landmarks.find((l) => l.id === 'hospital_line');
     if (hospLm) {
       const g = new THREE.Group();
-      g.position.set(hospLm.x, 0, hospLm.z - 15);
+      this.placeGroupOffRoad(g, hospLm.x, hospLm.z, 14);
       for (let i = -1; i <= 1; i++) {
         const bldg = new THREE.Mesh(
           new THREE.BoxGeometry(11, 9 + Math.abs(i) * 2, 10),
@@ -761,7 +1172,7 @@ export class NandedWorld {
     const busLm = this.landmarks.find((l) => l.id === 'bus_stand');
     if (busLm) {
       const g = new THREE.Group();
-      g.position.set(busLm.x, 0, busLm.z - 16);
+      this.placeGroupOffRoad(g, busLm.x, busLm.z, 16);
       const canopy = new THREE.Mesh(
         new THREE.BoxGeometry(30, 0.9, 14),
         new THREE.MeshLambertMaterial({ color: 0xd62828 })
@@ -797,7 +1208,7 @@ export class NandedWorld {
     const hsLm = this.landmarks.find((l) => l.id === 'hazur_sahib');
     if (hsLm) {
       const g = new THREE.Group();
-      g.position.set(hsLm.x, 0, hsLm.z - 22);
+      this.placeGroupOffRoad(g, hsLm.x, hsLm.z, 20);
       const marbleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
       const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.25, metalness: 0.85 });
 
@@ -822,7 +1233,7 @@ export class NandedWorld {
     const fortLm = this.landmarks.find((l) => l.id === 'nanded_fort');
     if (fortLm) {
       const g = new THREE.Group();
-      g.position.set(fortLm.x, 0, fortLm.z - 18);
+      this.placeGroupOffRoad(g, fortLm.x, fortLm.z, 16);
       const stoneMat = new THREE.MeshStandardMaterial({ color: 0x786855, roughness: 0.92 });
       const wall = new THREE.Mesh(new THREE.BoxGeometry(26, 7, 6), stoneMat);
       wall.position.y = 3.5;
@@ -902,18 +1313,23 @@ export class NandedWorld {
     }
   }
 
-  // Clamp any point (scooter, pickup, spawn) onto the nearest real Nanded road!
+  // Clamp any point (scooter, pickup, spawn) onto the nearest real Nanded road using roadGrid!
   snapToNearestRoad(x, z) {
     let bestX = x;
     let bestZ = z;
     let bestDistSq = Infinity;
     let bestSeg = null;
 
-    for (const seg of this.roadSegments) {
+    const cellSize = 80;
+    const cx = Math.floor(x / cellSize);
+    const cz = Math.floor(z / cellSize);
+    let checkedAny = false;
+
+    const testSeg = (seg) => {
       const dx = seg.x2 - seg.x1;
       const dz = seg.z2 - seg.z1;
       const lenSq = dx * dx + dz * dz;
-      if (lenSq < 0.01) continue;
+      if (lenSq < 0.01) return;
       let t = ((x - seg.x1) * dx + (z - seg.z1) * dz) / lenSq;
       t = Math.max(0, Math.min(1, t));
       const px = seg.x1 + t * dx;
@@ -924,6 +1340,25 @@ export class NandedWorld {
         bestX = px;
         bestZ = pz;
         bestSeg = seg;
+      }
+    };
+
+    if (this.roadGrid.size > 0) {
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oz = -1; oz <= 1; oz++) {
+          const list = this.roadGrid.get(`${cx + ox},${cz + oz}`);
+          if (!list) continue;
+          checkedAny = true;
+          for (let i = 0; i < list.length; i++) {
+            testSeg(list[i]);
+          }
+        }
+      }
+    }
+
+    if (!checkedAny) {
+      for (let i = 0; i < this.roadSegments.length; i++) {
+        testSeg(this.roadSegments[i]);
       }
     }
 
@@ -971,48 +1406,167 @@ export class NandedWorld {
     const cellSize = 80;
     const cx = Math.floor(x / cellSize);
     const cz = Math.floor(z / cellSize);
-    const list = this.roadGrid.get(`${cx},${cz}`);
-    if (!list) return false;
-
-    for (const seg of list) {
-      const dx = seg.x2 - seg.x1;
-      const dz = seg.z2 - seg.z1;
-      const lenSq = dx * dx + dz * dz;
-      if (lenSq < 0.01) continue;
-      let t = ((x - seg.x1) * dx + (z - seg.z1) * dz) / lenSq;
-      t = Math.max(0, Math.min(1, t));
-      const px = seg.x1 + t * dx;
-      const pz = seg.z1 + t * dz;
-      const minDist = seg.halfW + pad + 1.5;
-      if ((x - px) * (x - px) + (z - pz) * (z - pz) < minDist * minDist) {
-        return true;
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const list = this.roadGrid.get(`${cx + ox},${cz + oz}`);
+        if (!list) continue;
+        for (const seg of list) {
+          const dx = seg.x2 - seg.x1;
+          const dz = seg.z2 - seg.z1;
+          const lenSq = dx * dx + dz * dz;
+          if (lenSq < 0.01) continue;
+          let t = ((x - seg.x1) * dx + (z - seg.z1) * dz) / lenSq;
+          t = Math.max(0, Math.min(1, t));
+          const px = seg.x1 + t * dx;
+          const pz = seg.z1 + t * dz;
+          const minDist = seg.halfW + pad + 1.5;
+          if ((x - px) * (x - px) + (z - pz) * (z - pz) < minDist * minDist) {
+            return true;
+          }
+        }
       }
     }
     return false;
   }
 
+  isClearOfAllRoads(x, z, sidewalkBuffer = 1.5) {
+    return !this.isOverlappingRoad(x, z, sidewalkBuffer);
+  }
+
+  buildObstacleSpatialGrid() {
+    this.obstacleGrid.clear();
+    const cellSize = 80;
+    for (const ob of this.obstacles) {
+      const cx = Math.floor(ob.x / cellSize);
+      const cz = Math.floor(ob.z / cellSize);
+      const key = `${cx},${cz}`;
+      let list = this.obstacleGrid.get(key);
+      if (!list) {
+        list = [];
+        this.obstacleGrid.set(key, list);
+      }
+      list.push(ob);
+    }
+  }
+
+  getNearbyObstacles(x, z) {
+    if (!this.obstacleGrid.size) return this.obstacles;
+    const cellSize = 80;
+    const cx = Math.floor(x / cellSize);
+    const cz = Math.floor(z / cellSize);
+    const out = [];
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const list = this.obstacleGrid.get(`${cx + ox},${cz + oz}`);
+        if (list) {
+          for (let i = 0; i < list.length; i++) out.push(list[i]);
+        }
+      }
+    }
+    return out;
+  }
+
   buildRoadGraph() {
     const nodeMap = new Map();
-    const keyFor = (x, z) => `${Math.round(x / 6) * 6},${Math.round(z / 6) * 6}`;
-    for (const seg of this.driveableSegments) {
-      const k1 = keyFor(seg.x1, seg.z1);
-      const k2 = keyFor(seg.x2, seg.z2);
+    const nodeCoords = new Map();
+    const keyFor = (x, z, nodeId = null) =>
+      nodeId != null ? `osm:${nodeId}` : `pt:${Math.round(x / 3) * 3},${Math.round(z / 3) * 3}`;
+
+    for (const seg of this.roadSegments) {
+      if (seg.access === 'private' || seg.access === 'no') continue;
+      const k1 = keyFor(seg.x1, seg.z1, seg.nodeIdA);
+      const k2 = keyFor(seg.x2, seg.z2, seg.nodeIdB);
+      if (k1 === k2) continue;
+
+      if (!nodeCoords.has(k1)) nodeCoords.set(k1, [seg.x1, seg.z1]);
+      if (!nodeCoords.has(k2)) nodeCoords.set(k2, [seg.x2, seg.z2]);
       if (!nodeMap.has(k1)) nodeMap.set(k1, []);
       if (!nodeMap.has(k2)) nodeMap.set(k2, []);
-      nodeMap.get(k1).push({ seg, end: 1 });
-      nodeMap.get(k2).push({ seg, end: -1 });
+
+      const ow = seg.oneway;
+      if (ow === 'yes' || ow === '1' || ow === 'true') {
+        nodeMap.get(k1).push({ to: k2, seg });
+      } else if (ow === '-1') {
+        nodeMap.get(k2).push({ to: k1, seg });
+      } else {
+        nodeMap.get(k1).push({ to: k2, seg });
+        nodeMap.get(k2).push({ to: k1, seg });
+      }
       seg.nodeKeyA = k1;
       seg.nodeKeyB = k2;
     }
     this.roadGraph = nodeMap;
+    this.roadNodeCoords = nodeCoords;
   }
 
   buildGodavariBridges(isNight) {
-    // Realistic 3D concrete bridges spanning the Godavari River (around z = 1650)
-    const bridgeXs = [520, -280];
     const deckMat = new THREE.MeshStandardMaterial({ color: isNight ? 0x4b5563 : 0x9ca3af, roughness: 0.85 });
     const railMat = new THREE.MeshStandardMaterial({ color: isNight ? 0x374151 : 0xd1d5db, roughness: 0.7 });
     const pierMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.9 });
+
+    // Place 3D bridge decks, railings & piers on real OpenStreetMap bridge ways
+    const osmBridges = this.roads.filter((r) => r.bridge && r.points?.length >= 2);
+    if (osmBridges.length > 0) {
+      for (const bRoad of osmBridges) {
+        const pts = bRoad.points;
+        const w = (bRoad.width || 12) + 2;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [x1, z1] = pts[i];
+          const [x2, z2] = pts[i + 1];
+          const len = Math.hypot(x2 - x1, z2 - z1);
+          if (len < 6) continue;
+          const mx = (x1 + x2) * 0.5;
+          const mz = (z1 + z2) * 0.5;
+          const dx = x2 - x1;
+          const dz = z2 - z1;
+          const nx = -dz / len;
+          const nz = dx / len;
+          const halfRail = (bRoad.width || 12) * 0.5 + 0.55;
+
+          const g = new THREE.Group();
+          g.position.set(mx, 0, mz);
+          g.lookAt(x2, 0, z2);
+
+          for (const sideSign of [-1, 1]) {
+            const rwx = mx + nx * sideSign * halfRail;
+            const rwz = mz + nz * sideSign * halfRail;
+            // Skip railing if it sits inside an adjacent parallel carriageway or cross-road
+            if (!this.isClearOfAllRoads(rwx, rwz, -0.6)) continue;
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.95, len), railMat);
+            rail.position.set(sideSign * halfRail, 0.52, 0);
+            rail.castShadow = true;
+            const coping = new THREE.Mesh(
+              new THREE.BoxGeometry(0.46, 0.14, len),
+              new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.7 })
+            );
+            coping.position.set(sideSign * halfRail, 1.02, 0);
+            g.add(rail, coping);
+
+            if (len > 16) {
+              const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 4.2, 6), pierMat);
+              post.position.set(sideSign * halfRail, 2.9, 0);
+              const bulb = new THREE.Mesh(
+                new THREE.BoxGeometry(0.55, 0.18, 0.4),
+                new THREE.MeshBasicMaterial({ color: isNight ? 0xffe066 : 0xfff3bf })
+              );
+              bulb.position.set(sideSign * (halfRail - 0.35), 4.95, 0);
+              g.add(post, bulb);
+            }
+          }
+          if (len > 20) {
+            const pier = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.5, 4.0, 10), pierMat);
+            pier.position.set(0, -1.8, 0);
+            const cap = new THREE.Mesh(new THREE.BoxGeometry((bRoad.width || 12) + 0.5, 0.65, 2.2), deckMat);
+            cap.position.set(0, -0.25, 0);
+            g.add(pier, cap);
+          }
+          this.group.add(g);
+        }
+      }
+      return;
+    }
+
+    const bridgeXs = [520, -280];
 
     for (const bx of bridgeXs) {
       const g = new THREE.Group();
@@ -1206,8 +1760,9 @@ export class NandedWorld {
       const nx = -dz / seg.len;
       const nz = dx / seg.len;
       const side = i % 2 === 0 ? 1 : -1;
-      const sx = seg.x1 + dx * 0.35 + nx * side * (seg.halfW + 1.1);
-      const sz = seg.z1 + dz * 0.35 + nz * side * (seg.halfW + 1.1);
+      const sx = seg.x1 + dx * 0.35 + nx * side * (seg.halfW + 2.1);
+      const sz = seg.z1 + dz * 0.35 + nz * side * (seg.halfW + 2.1);
+      if (!this.isClearOfAllRoads(sx, sz, 0.4)) continue;
 
       const g = new THREE.Group();
       g.position.set(sx, 0, sz);
@@ -1393,9 +1948,21 @@ export class NandedWorld {
 
     const valid = [];
     for (let i = 0; i < buildings.length && valid.length < 11000; i++) {
-      const b = buildings[i];
-      if (!this.isOverlappingRoad(b[0], b[1], Math.max(b[2], b[3]) * 0.45)) {
-        valid.push(b);
+      const [cx, cz, w, d, h] = buildings[i];
+      const hx = w * 0.5 + 1.4; // includes compound wall (+1.3m)
+      const hz = d * 0.5 + 1.4;
+      const clear =
+        this.isClearOfAllRoads(cx, cz, 0.5) &&
+        this.isClearOfAllRoads(cx - hx, cz - hz, 0.2) &&
+        this.isClearOfAllRoads(cx + hx, cz - hz, 0.2) &&
+        this.isClearOfAllRoads(cx - hx, cz + hz, 0.2) &&
+        this.isClearOfAllRoads(cx + hx, cz + hz, 0.2) &&
+        this.isClearOfAllRoads(cx - hx, cz, 0.2) &&
+        this.isClearOfAllRoads(cx + hx, cz, 0.2) &&
+        this.isClearOfAllRoads(cx, cz - hz, 0.2) &&
+        this.isClearOfAllRoads(cx, cz + hz, 0.2);
+      if (clear) {
+        valid.push([cx, cz, w, d, h]);
       }
     }
     if (!valid.length) return;
@@ -1453,6 +2020,7 @@ export class NandedWorld {
 
       for (let i = 0; i < list.length; i++) {
         const [cx, cz, w, d, h] = list[i];
+        this.obstacles.push({ x: cx, z: cz, halfW: w * 0.5, halfD: d * 0.5, kind: 'building' });
         dummy.position.set(cx, h / 2, cz);
         dummy.scale.set(w, h, d);
         dummy.rotation.set(0, 0, 0);
@@ -1460,7 +2028,7 @@ export class NandedWorld {
         inst.setMatrixAt(i, dummy.matrix);
 
         if (style === 'concrete') {
-          const pal = cz > 900 ? palOld : cz < -700 ? palResidential : palCommercial;
+          const pal = cz > -400 ? palOld : cz < -2100 ? palResidential : palCommercial;
           color.setHex(pal[i % pal.length]);
           inst.setColorAt(i, color);
         }
@@ -1571,13 +2139,15 @@ export class NandedWorld {
       const dz = seg.z2 - seg.z1;
       const nx = -dz / seg.len;
       const nz = dx / seg.len;
-      const side = (i % 2 === 0 ? 1 : -1) * (seg.halfW + 0.9);
+      const side = (i % 2 === 0 ? 1 : -1) * (seg.halfW + 1.35);
       const mx = (seg.x1 + seg.x2) * 0.5 + nx * side;
       const mz = (seg.z1 + seg.z2) * 0.5 + nz * side;
+      if (!this.isClearOfAllRoads(mx, mz, -0.4)) continue;
       const angle = Math.atan2(-nx * Math.sign(side), -nz * Math.sign(side));
       lampPositions.push({ x: mx, z: mz, angle });
       if (lampPositions.length >= 260) break;
     }
+    if (!lampPositions.length) return;
 
     const poleGeo = new THREE.CylinderGeometry(0.14, 0.2, 6.2, 6);
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x2b2d42, roughness: 0.5, metalness: 0.5 });
@@ -1635,7 +2205,7 @@ export class NandedWorld {
       const lm = this.landmarks[i];
       const snapped = this.snapToNearestRoad(lm.x + 12, lm.z + 12);
       const g = new THREE.Group();
-      g.position.set(snapped.x + 6.5, 0, snapped.z + 6.5);
+      this.placeGroupOffRoad(g, lm.x + 12, lm.z + 12, 2.2, 1);
 
       const pole = new THREE.Mesh(
         new THREE.CylinderGeometry(0.18, 0.22, 5.4, 8),
@@ -1730,6 +2300,7 @@ export class NandedWorld {
       if (!lm) continue;
       const snapped = this.snapToNearestRoad(lm.x + 22, lm.z - 18);
       if (this.isInRespectZone(snapped.x, snapped.z)) continue;
+      if (!this.isClearOfAllRoads(snapped.x + 8, snapped.z + 8, 1.5)) continue;
 
       const g = new THREE.Group();
       g.position.set(snapped.x + 8, 0, snapped.z + 8);
@@ -1785,26 +2356,41 @@ export class NandedWorld {
   buildAreaArches(isNight) {
     for (const lm of this.landmarks) {
       const snapped = this.snapToNearestRoad(lm.x, lm.z);
+      const seg = snapped.seg;
       const col = new THREE.Color(lm.color || '#ffbe0b');
       const archGroup = new THREE.Group();
-      archGroup.position.set(snapped.x, 0, snapped.z);
+      const rx = snapped.roadX ?? snapped.x;
+      const rz = snapped.roadZ ?? snapped.z;
+      archGroup.position.set(rx, 0, rz);
+      if (seg) {
+        archGroup.lookAt(rx + (seg.x2 - seg.x1), 0, rz + (seg.z2 - seg.z1));
+      }
 
+      const spanHalf = seg ? seg.halfW + 1.6 : 9.5;
+      if (seg) {
+        const sLen = seg.len || 1;
+        const nx = -(seg.z2 - seg.z1) / sLen;
+        const nz = (seg.x2 - seg.x1) / sLen;
+        const p1Clear = this.isClearOfAllRoads(rx + nx * spanHalf, rz + nz * spanHalf, -0.5);
+        const p2Clear = this.isClearOfAllRoads(rx - nx * spanHalf, rz - nz * spanHalf, -0.5);
+        if (!p1Clear || !p2Clear) continue;
+      }
       const postMat = new THREE.MeshLambertMaterial({ color: isNight ? 0x2b2d42 : 0x222222 });
       const postGeo = new THREE.CylinderGeometry(0.45, 0.55, 11, 10);
       const leftPost = new THREE.Mesh(postGeo, postMat);
-      leftPost.position.set(-9, 5.5, 0);
+      leftPost.position.set(-spanHalf, 5.5, 0);
       const rightPost = new THREE.Mesh(postGeo, postMat);
-      rightPost.position.set(9, 5.5, 0);
+      rightPost.position.set(spanHalf, 5.5, 0);
 
       const boardTex = this.makeSignTexture(lm.name.toUpperCase(), 'NANDED · MH-26', '#111111', lm.color || '#ffbe0b');
       const board = new THREE.Mesh(
-        new THREE.BoxGeometry(19, 4.2, 0.8),
+        new THREE.BoxGeometry(spanHalf * 2 + 1.4, 4.2, 0.8),
         new THREE.MeshBasicMaterial({ map: boardTex })
       );
       board.position.set(0, 10.2, 0);
 
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(6.5, 8.2, 24),
+        new THREE.RingGeometry(4.5, 5.8, 24),
         new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide })
       );
       ring.rotation.x = -Math.PI / 2;
@@ -1819,10 +2405,9 @@ export class NandedWorld {
     for (const st of STATUES) {
       const lm = this.landmarks.find((l) => l.id === st.landmarkId);
       if (!lm) continue;
-      const snapped = this.snapToNearestRoad(lm.x, lm.z);
 
       const g = new THREE.Group();
-      g.position.set(snapped.x + 12, 0, snapped.z + 12);
+      this.placeGroupOffRoad(g, lm.x, lm.z, 8.5, 5);
 
       const stoneMat = new THREE.MeshLambertMaterial({ color: 0x5c5852 });
       const trimMat = new THREE.MeshLambertMaterial({ color: 0xd4af37 });
@@ -1902,10 +2487,17 @@ export class NandedWorld {
 
       // Alternate left (-1) and right (+1) side of the road!
       const side = i % 2 === 0 ? 1 : -1;
-      const distFromCenter = seg.halfW + 7.2;
+      const distFromCenter = seg.halfW + 8.0;
       const t = 0.3 + ((i % 3) * 0.2);
       const sx = seg.x1 + dx * t + nx * side * distFromCenter;
       const sz = seg.z1 + dz * t + nz * side * distFromCenter;
+      const tx = dx / seg.len;
+      const tz = dz / seg.len;
+      const shopClear =
+        this.isClearOfAllRoads(sx, sz, 4.2) &&
+        this.isClearOfAllRoads(sx - tx * 6, sz - tz * 6, 3.8) &&
+        this.isClearOfAllRoads(sx + tx * 6, sz + tz * 6, 3.8);
+      if (!shopClear) continue;
 
       const g = new THREE.Group();
       g.position.set(sx, 0, sz);
@@ -1947,6 +2539,7 @@ export class NandedWorld {
       g.add(prop);
 
       this.animatedProps.push({ mesh: prop, sign, baseY: 7.1, phase: i * 0.7 });
+      this.obstacles.push({ x: sx, z: sz, radius: 5.2, kind: 'shop' });
       this.group.add(g);
     }
   }
