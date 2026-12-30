@@ -9,8 +9,12 @@ const FALLBACK_LANDMARKS = [
   { id: 'old_mondha', name: 'Old Mondha', x: 580, z: 890, color: '#06d6a0', type: 'market' },
   { id: 'hazur_sahib', name: 'Hazur Sahib', x: 715, z: 1280, color: '#ffd166', type: 'temple' },
   { id: 'degloor_naka', name: 'Degloor Naka', x: 420, z: 2280, color: '#ef476f', type: 'gate' },
-  { id: 'iti_corner', name: 'ITI Corner', x: 160, z: -835, color: '#118ab2', type: 'chowk' },
-  { id: 'shivaji_nagar', name: 'Shivaji Nagar', x: -785, z: -555, color: '#073b4c', type: 'zone' },
+  { id: 'iti_corner', name: 'ITI Corner', x: 157.7, z: -890.6, color: '#118ab2', type: 'chowk' },
+  { id: 'shivaji_nagar', name: 'Shivaji Nagar', x: -788.7, z: -612.3, color: '#073b4c', type: 'zone' },
+  { id: 'workshop_corner', name: 'Workshop Corner', x: -368, z: -935, color: '#f77f00', type: 'chowk' },
+  { id: 'taroda_naka', name: 'Taroda Naka', x: -158, z: -2338, color: '#fcbf49', type: 'gate' },
+  { id: 'hingoli_gate', name: 'Hingoli Gate', x: 400, z: -590, color: '#00bbf9', type: 'gate' },
+  { id: 'govardhan_ghat', name: 'Govardhan Ghat (Godavari)', x: 578, z: 1525, color: '#00b4d8', type: 'ghat' },
 ];
 
 const STATUES = [
@@ -47,6 +51,7 @@ export class NandedWorld {
     this.landmarks = [];
     this.roads = [];
     this.railways = [];
+    this.water = [];
     this.roadSegments = [];
     this.driveableSegments = [];
     this.trafficSignals = [];
@@ -75,12 +80,13 @@ export class NandedWorld {
     this.landmarks = mapData.landmarks || FALLBACK_LANDMARKS;
     this.roads = mapData.roads || [];
     this.railways = mapData.railways || [];
+    this.water = mapData.water || [];
     if (mapData.meta?.boundsMeters) {
       this.bounds = mapData.meta.boundsMeters;
     }
 
     this.buildGround(isNight);
-    this.buildGodavariRiver();
+    this.buildGodavariRiver(isNight);
     this.buildCementRoads(this.roads, isNight);
     this.buildRailways();
     this.buildBuildings(mapData.buildings || [], isNight);
@@ -126,10 +132,71 @@ export class NandedWorld {
     this.group.add(ground);
   }
 
-  buildGodavariRiver() {
+  buildGodavariRiver(isNight = false) {
+    const waterColor = isNight ? 0x0f3b5c : 0x1d6fa5;
+    const waterMat = new THREE.MeshLambertMaterial({ color: waterColor, side: THREE.DoubleSide });
+
+    const rivers = this.water.filter((w) => w.kind === 'river' && w.points?.length >= 2);
+    const polygons = this.water.filter((w) => w.kind !== 'river' && w.points?.length >= 3);
+
+    if (rivers.length || polygons.length) {
+      const pos = [];
+      const norm = [];
+      const idx = [];
+      let vert = 0;
+
+      for (const river of rivers) {
+        const halfW = (river.width || 115) * 0.5;
+        const pts = river.points;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [x1, z1] = pts[i];
+          const [x2, z2] = pts[i + 1];
+          const dx = x2 - x1;
+          const dz = z2 - z1;
+          const len = Math.hypot(dx, dz);
+          if (len < 1) continue;
+          const nx = (-dz / len) * halfW;
+          const nz = (dx / len) * halfW;
+          const y = 0.01;
+          pos.push(
+            x1 + nx, y, z1 + nz,
+            x1 - nx, y, z1 - nz,
+            x2 + nx, y, z2 + nz,
+            x2 - nx, y, z2 - nz
+          );
+          norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+          idx.push(vert, vert + 1, vert + 2, vert + 1, vert + 3, vert + 2);
+          vert += 4;
+        }
+      }
+
+      if (pos.length) {
+        const riverGeo = new THREE.BufferGeometry();
+        riverGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        riverGeo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+        riverGeo.setIndex(idx);
+        this.group.add(new THREE.Mesh(riverGeo, waterMat));
+      }
+
+      for (const poly of polygons) {
+        const shape = new THREE.Shape();
+        poly.points.forEach(([x, z], i) => {
+          if (i === 0) shape.moveTo(x, -z);
+          else shape.lineTo(x, -z);
+        });
+        shape.closePath();
+        const polyGeo = new THREE.ShapeGeometry(shape);
+        const polyMesh = new THREE.Mesh(polyGeo, waterMat);
+        polyMesh.rotation.x = -Math.PI / 2;
+        polyMesh.position.y = 0.015;
+        this.group.add(polyMesh);
+      }
+      return;
+    }
+
+    // Fallback Godavari river plane if no OSM water data is present
     const riverGeo = new THREE.PlaneGeometry(6000, 150);
-    const riverMat = new THREE.MeshLambertMaterial({ color: 0x1d6fa5 });
-    const river = new THREE.Mesh(riverGeo, riverMat);
+    const river = new THREE.Mesh(riverGeo, waterMat);
     river.rotation.x = -Math.PI / 2;
     river.rotation.z = 0.08;
     river.position.set(0, 0.01, 1650);

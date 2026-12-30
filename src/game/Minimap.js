@@ -21,6 +21,34 @@ export class Minimap {
     ctx.fillStyle = '#1b2026';
     ctx.fillRect(0, 0, w, h);
 
+    // Draw Godavari river & water bodies
+    if (world.water?.length) {
+      for (const wItem of world.water) {
+        const pts = wItem.points;
+        if (!pts || pts.length < 2) continue;
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const sx = cx + (pts[i][0] - player.x) * this.scale;
+          const sy = cy + (pts[i][1] - player.z) * this.scale;
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        if (wItem.kind === 'river') {
+          ctx.strokeStyle = '#1d6fa5';
+          ctx.lineWidth = Math.max(4, (wItem.width || 115) * this.scale);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+        } else {
+          ctx.closePath();
+          ctx.fillStyle = '#1d6fa5';
+          ctx.fill();
+        }
+      }
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'miter';
+    }
+
     // Draw Nanded roads relative to player
     ctx.strokeStyle = '#6b7280';
     ctx.lineWidth = 2;
@@ -57,23 +85,52 @@ export class Minimap {
       ctx.setLineDash([]);
     }
 
+    // Draw Nanded Landmark labels inside minimap radius
+    const maxR = cx - 10;
+    if (world.landmarks?.length) {
+      ctx.font = '600 9px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      for (const lm of world.landmarks) {
+        const lx = cx + (lm.x - player.x) * this.scale;
+        const ly = cy + (lm.z - player.z) * this.scale;
+        if (Math.hypot(lx - cx, ly - cy) > maxR - 8) continue;
+        ctx.fillStyle = lm.color || '#cbd5e1';
+        ctx.beginPath();
+        ctx.arc(lx, ly, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+        const shortName = lm.name.replace('Hazur Sahib Nanded ', '').replace('Nanded Central ', '');
+        ctx.fillText(shortName, lx, ly - 4);
+      }
+    }
+
+    // Helper to draw objective marker (clamped to rim if outside minimap)
+    const drawMarker = (wx, wz, color) => {
+      const dx = (wx - player.x) * this.scale;
+      const dy = (wz - player.z) * this.scale;
+      const dist = Math.hypot(dx, dy);
+      const clampR = cx - 9;
+      const mx = dist > clampR ? cx + (dx / dist) * clampR : cx + dx;
+      const my = dist > clampR ? cy + (dy / dist) * clampR : cy + dy;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(mx, my, dist > clampR ? 5 : 6, 0, Math.PI * 2);
+      ctx.fill();
+      if (dist > clampR) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    };
+
     // Parcel (yellow) & Dropoff (green)
     if (parcel && !parcel.carrier) {
-      const px = cx + (parcel.x - player.x) * this.scale;
-      const py = cy + (parcel.z - player.z) * this.scale;
-      ctx.fillStyle = '#ffbe0b';
-      ctx.beginPath();
-      ctx.arc(px, py, 6, 0, Math.PI * 2);
-      ctx.fill();
+      drawMarker(parcel.x, parcel.z, '#ffbe0b');
     }
 
     if (dropoff) {
-      const dx = cx + (dropoff.x - player.x) * this.scale;
-      const dy = cy + (dropoff.z - player.z) * this.scale;
-      ctx.fillStyle = '#06d6a0';
-      ctx.beginPath();
-      ctx.arc(dx, dy, 6, 0, Math.PI * 2);
-      ctx.fill();
+      drawMarker(dropoff.x, dropoff.z, '#06d6a0');
     }
 
     // Rivals (red dots)
@@ -85,6 +142,13 @@ export class Minimap {
       ctx.arc(rx, ry, 4, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    // North compass indicator at top of minimap
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+    ctx.font = '700 10px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('N', cx, 5);
 
     // Player (center arrow)
     ctx.translate(cx, cy);

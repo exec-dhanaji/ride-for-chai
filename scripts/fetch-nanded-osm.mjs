@@ -34,6 +34,10 @@ const LANDMARKS = [
   { id: 'degloor_naka', name: 'Degloor Naka', lat: 19.1385, lon: 77.3170, color: '#ef476f', type: 'gate' },
   { id: 'iti_corner', name: 'ITI Corner', lat: 19.1665, lon: 77.3145, color: '#118ab2', type: 'chowk' },
   { id: 'shivaji_nagar', name: 'Shivaji Nagar', lat: 19.1640, lon: 77.3055, color: '#073b4c', type: 'zone' },
+  { id: 'workshop_corner', name: 'Workshop Corner', lat: 19.1669, lon: 77.3095, color: '#f77f00', type: 'chowk' },
+  { id: 'taroda_naka', name: 'Taroda Naka', lat: 19.1795, lon: 77.3115, color: '#fcbf49', type: 'gate' },
+  { id: 'hingoli_gate', name: 'Hingoli Gate', lat: 19.1638, lon: 77.3168, color: '#00bbf9', type: 'gate' },
+  { id: 'govardhan_ghat', name: 'Govardhan Ghat (Godavari)', lat: 19.1448, lon: 77.3185, color: '#00b4d8', type: 'ghat' },
 ];
 
 const query = `
@@ -41,7 +45,7 @@ const query = `
 (
   way["highway"~"^(primary|secondary|tertiary|residential|unclassified|trunk)$"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
   way["railway"="rail"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
-  way["waterway"="riverbank"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+  way["waterway"~"^(river|riverbank)$"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
   way["natural"="water"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
   way["building"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
 );
@@ -114,8 +118,19 @@ async function fetchOSM() {
         name: el.tags.name || 'Nanded Rail Line',
         points: pts,
       });
-    } else if (el.tags?.waterway || el.tags?.natural === 'water') {
-      water.push({ points: pts });
+    } else if (el.tags?.waterway === 'river') {
+      water.push({
+        name: el.tags.name || 'Godavari River',
+        kind: 'river',
+        width: 115,
+        points: pts,
+      });
+    } else if (el.tags?.waterway === 'riverbank' || el.tags?.natural === 'water') {
+      water.push({
+        name: el.tags.name || '',
+        kind: 'polygon',
+        points: pts,
+      });
     } else if (el.tags?.building && pts.length >= 3) {
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
       for (const [x, z] of pts) {
