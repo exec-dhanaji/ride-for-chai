@@ -7,6 +7,11 @@ export class AudioManager {
     this.customBuffers = new Map();
     this.customUrls = new Map();
     this.lastPlayed = new Map();
+    this.engineOsc = null;
+    this.engineGain = null;
+    this.engineFilter = null;
+    this.ambGain = null;
+    this.ambFilter = null;
   }
 
   ensureContext() {
@@ -23,7 +28,106 @@ export class AudioManager {
 
   toggleMute() {
     this.muted = !this.muted;
+    if (this.muted && this.ctx) {
+      if (this.engineGain) this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+      if (this.ambGain) this.ambGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+    }
     return this.muted;
+  }
+
+  updateAmbience(isRain = false, isPlaying = false) {
+    if (!this.ctx || this.muted || !isPlaying) {
+      if (this.ambGain && this.ctx) {
+        this.ambGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
+      }
+      return;
+    }
+
+    if (!this.ambGain) {
+      const len = this.ctx.sampleRate * 2;
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.04 * white) / 1.04;
+        data[i] = last * 1.8;
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+
+      this.ambFilter = this.ctx.createBiquadFilter();
+      this.ambFilter.type = 'bandpass';
+      this.ambFilter.frequency.value = 420;
+      this.ambFilter.Q.value = 0.7;
+
+      this.ambGain = this.ctx.createGain();
+      this.ambGain.gain.value = 0;
+      src.connect(this.ambFilter);
+      this.ambFilter.connect(this.ambGain);
+      this.ambGain.connect(this.ctx.destination);
+      src.start();
+    }
+
+    const t = this.ctx.currentTime;
+    this.ambFilter.frequency.setTargetAtTime(isRain ? 950 : 380, t, 0.25);
+    this.ambGain.gain.setTargetAtTime(isRain ? 0.045 : 0.018, t, 0.25);
+  }
+
+  updateEngine(speedRatio = 0, isPlaying = false) {
+    if (!this.ctx || this.muted || !isPlaying) {
+      if (this.engineGain && this.ctx) {
+        this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      }
+      return;
+    }
+
+    if (!this.engineOsc) {
+      this.engineOsc = this.ctx.createOscillator();
+      this.engineFilter = this.ctx.createBiquadFilter();
+      this.engineGain = this.ctx.createGain();
+      this.engineOsc.type = 'sawtooth';
+      this.engineFilter.type = 'lowpass';
+      this.engineFilter.frequency.value = 260;
+      this.engineGain.gain.value = 0;
+      this.engineOsc.connect(this.engineFilter);
+      this.engineFilter.connect(this.engineGain);
+      this.engineGain.connect(this.ctx.destination);
+      this.engineOsc.start();
+    }
+
+    const r = Math.max(0, Math.min(1.5, speedRatio));
+    const t = this.ctx.currentTime;
+    const freq = 48 + r * 118;
+    const cutoff = 180 + r * 520;
+    const vol = 0.025 + Math.min(1, r) * 0.045;
+    this.engineOsc.frequency.setTargetAtTime(freq, t, 0.06);
+    this.engineFilter.frequency.setTargetAtTime(cutoff, t, 0.06);
+    this.engineGain.gain.setTargetAtTime(vol, t, 0.08);
+  }
+
+  playHorn() {
+    if (this.muted) return;
+    const now = performance.now();
+    if (now - (this.lastPlayed.get('horn') || 0) < 350) return;
+    this.lastPlayed.set('horn', now);
+    this.ensureContext();
+    if (!this.ctx) return;
+
+    const t = this.ctx.currentTime;
+    for (const freq of [392, 493.88]) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.08, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.29);
+    }
   }
 
   async setCustomClip(eventId, file) {

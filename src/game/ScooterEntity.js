@@ -4,17 +4,59 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 const gltfLoader = new GLTFLoader();
 const textureLoader = new THREE.TextureLoader();
 
+function createPlateTexture(text = 'MH 26\nCH 0143') {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, 128, 64);
+  ctx.strokeStyle = '#111827';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, 124, 60);
+  ctx.fillStyle = '#2563eb';
+  ctx.fillRect(4, 4, 18, 56);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 11px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('IND', 13, 36);
+  ctx.fillStyle = '#111827';
+  ctx.font = 'bold 20px monospace';
+  const lines = text.split('\n');
+  ctx.fillText(lines[0] || 'MH 26', 74, 27);
+  ctx.fillText(lines[1] || 'CH 0143', 74, 50);
+  return new THREE.CanvasTexture(c);
+}
+
 export class ScooterEntity {
   constructor(riderConfig, isPlayer = false) {
     this.config = riderConfig;
     this.isPlayer = isPlayer;
 
     this.group = new THREE.Group();
+    this.leanGroup = new THREE.Group();
+    this.group.add(this.leanGroup);
+
+    this.chassisGroup = new THREE.Group();
+    this.leanGroup.add(this.chassisGroup);
+
+    this.frontForkGroup = new THREE.Group();
+    this.frontForkGroup.position.set(0, 0.78, 0.78);
+    this.chassisGroup.add(this.frontForkGroup);
+
     this.x = 0;
     this.z = 0;
     this.heading = 0;
     this.speed = 0;
-    this.maxSpeed = 48; // ~170 km/h arcade scale for full city
+    this.maxSpeed = 52; // ~115 km/h realistic-feeling arcade top speed
+    this.angularVel = 0;
+    this.leanAngle = 0;
+    this.steerAngle = 0;
+    this.suspHeave = 0;
+    this.suspVel = 0;
+    this.suspPitch = 0;
+    this.wheelSpin = 0;
+
     this.boostTimer = 0;
     this.shieldTimer = 0;
     this.stunTimer = 0;
@@ -23,74 +65,258 @@ export class ScooterEntity {
     this.holdTime = 0;
 
     this.headSlot = new THREE.Group();
-    this.headSlot.position.set(0, 2.15, -0.15);
-    this.group.add(this.headSlot);
+    this.headSlot.position.set(0, 1.88, -0.02);
+    this.chassisGroup.add(this.headSlot);
 
+    this.frontWheel = null;
+    this.rearWheel = null;
     this.parcelBadge = null;
-    this.buildScooterMesh();
+    this.shieldMesh = null;
+
+    this.buildMotorcycleMesh();
     this.applyCustomHead();
   }
 
-  buildScooterMesh() {
+  createWheelMesh(radius = 0.36, width = 0.14) {
+    const wg = new THREE.Group();
+
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x16181d, roughness: 0.85, metalness: 0.05 });
+    const tire = new THREE.Mesh(new THREE.TorusGeometry(radius - 0.07, 0.075, 10, 22), tireMat);
+    tire.rotation.y = Math.PI / 2;
+    wg.add(tire);
+
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0x2a2f3a, roughness: 0.35, metalness: 0.75 });
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(radius - 0.12, radius - 0.12, width * 0.7, 14), rimMat);
+    rim.rotation.z = Math.PI / 2;
+    wg.add(rim);
+
+    // Alloy spokes
+    for (let i = 0; i < 5; i++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.04, (radius - 0.13) * 2, 0.03), rimMat);
+      spoke.rotation.x = (i * Math.PI) / 5;
+      wg.add(spoke);
+    }
+
+    // Brake disc
+    const disc = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.48, radius * 0.48, 0.02, 16),
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.9 })
+    );
+    disc.rotation.z = Math.PI / 2;
+    disc.position.x = 0.06;
+    wg.add(disc);
+
+    return wg;
+  }
+
+  buildMotorcycleMesh() {
     const bodyCol = new THREE.Color(this.config.color || '#ffbe0b');
     const accentCol = new THREE.Color(this.config.accent || '#fb5607');
 
-    // Chassis
-    const chassis = new THREE.Mesh(
-      new THREE.BoxGeometry(0.95, 0.55, 2.2),
-      new THREE.MeshLambertMaterial({ color: bodyCol })
-    );
-    chassis.position.set(0, 0.6, 0);
-    this.group.add(chassis);
+    const paintMat = new THREE.MeshStandardMaterial({ color: bodyCol, roughness: 0.28, metalness: 0.45 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.5, metalness: 0.65 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.2, metalness: 0.9 });
+    const seatMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88, metalness: 0.05 });
+    const engineMat = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.45, metalness: 0.75 });
 
-    // Front shield & handlebars
-    const front = new THREE.Mesh(
-      new THREE.BoxGeometry(0.8, 1.0, 0.45),
-      new THREE.MeshLambertMaterial({ color: bodyCol })
-    );
-    front.position.set(0, 1.05, 0.85);
-    this.group.add(front);
+    // Rear wheel & swingarm
+    this.rearWheel = this.createWheelMesh(0.36, 0.15);
+    this.rearWheel.position.set(0, 0.36, -0.78);
+    this.chassisGroup.add(this.rearWheel);
 
-    const handle = new THREE.Mesh(
-      new THREE.BoxGeometry(1.15, 0.12, 0.15),
-      new THREE.MeshLambertMaterial({ color: 0x222222 })
-    );
-    handle.position.set(0, 1.55, 0.85);
-    this.group.add(handle);
+    const swingarm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.62), frameMat);
+    swingarm.position.set(0, 0.38, -0.48);
+    this.chassisGroup.add(swingarm);
 
-    // Wheels
-    const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 12);
-    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x111111 });
-    const wFront = new THREE.Mesh(wheelGeo, wheelMat);
-    wFront.rotation.z = Math.PI / 2;
-    wFront.position.set(0, 0.35, 0.85);
-    const wBack = wFront.clone();
-    wBack.position.set(0, 0.35, -0.85);
-    this.group.add(wFront, wBack);
+    // Twin rear shock absorbers
+    for (const side of [-0.13, 0.13]) {
+      const shock = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.38, 8), chromeMat);
+      shock.position.set(side, 0.56, -0.62);
+      shock.rotation.x = 0.32;
+      this.chassisGroup.add(shock);
+    }
 
-    // Rider Torso + Chai Delivery Backpack
-    const torso = new THREE.Mesh(
-      new THREE.BoxGeometry(0.75, 0.9, 0.5),
-      new THREE.MeshLambertMaterial({ color: accentCol })
-    );
-    torso.position.set(0, 1.35, -0.15);
-    this.group.add(torso);
+    // Engine block + cooling fins
+    const engine = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.42, 0.44), engineMat);
+    engine.position.set(0, 0.48, 0.02);
+    this.chassisGroup.add(engine);
 
-    const bag = new THREE.Mesh(
-      new THREE.BoxGeometry(0.72, 0.75, 0.55),
-      new THREE.MeshLambertMaterial({ color: bodyCol })
+    // Tubular lower frame
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 1.05), frameMat);
+    frame.position.set(0, 0.68, -0.05);
+    this.chassisGroup.add(frame);
+
+    // Chrome Exhaust Pipe + Muffler on right side
+    const exhaustPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.7, 8), chromeMat);
+    exhaustPipe.rotation.x = Math.PI / 2;
+    exhaustPipe.position.set(0.21, 0.34, -0.15);
+    const muffler = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.65, 10), frameMat);
+    muffler.rotation.x = Math.PI / 2 - 0.12;
+    muffler.position.set(0.23, 0.42, -0.62);
+    this.chassisGroup.add(exhaustPipe, muffler);
+
+    // Sculpted Fuel Tank
+    const tank = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.3, 0.58), paintMat);
+    tank.position.set(0, 0.94, 0.25);
+    tank.rotation.x = 0.1;
+    const tankCap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 10), chromeMat);
+    tankCap.position.set(0, 1.1, 0.28);
+    this.chassisGroup.add(tank, tankCap);
+
+    // Stepped Seat
+    const seatMain = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.54), seatMat);
+    seatMain.position.set(0, 0.84, -0.22);
+    const seatRear = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.34), seatMat);
+    seatRear.position.set(0, 0.9, -0.58);
+    seatRear.rotation.x = 0.15;
+    this.chassisGroup.add(seatMain, seatRear);
+
+    // Rear Fender + Taillight + MH-26 Registration Plate
+    const rearFender = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.42), frameMat);
+    rearFender.position.set(0, 0.72, -0.88);
+    rearFender.rotation.x = -0.35;
+    const taillight = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.08, 0.06),
+      new THREE.MeshBasicMaterial({ color: 0xff1e38 })
     );
-    bag.position.set(0, 1.4, -0.68);
-    this.group.add(bag);
+    taillight.position.set(0, 0.84, -0.88);
+    const plate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.13, 0.02),
+      new THREE.MeshBasicMaterial({ map: createPlateTexture('MH 26\nCH 0143') })
+    );
+    plate.position.set(0, 0.66, -1.04);
+    plate.rotation.x = -0.25;
+    this.chassisGroup.add(rearFender, taillight, plate);
+
+    // Front Steering Assembly (forks, wheel, fender, headlamp, handlebars, mirrors)
+    this.frontWheel = this.createWheelMesh(0.36, 0.13);
+    this.frontWheel.position.set(0, -0.42, 0.06);
+    this.frontForkGroup.add(this.frontWheel);
+
+    for (const side of [-0.11, 0.11]) {
+      const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.76, 8), chromeMat);
+      fork.position.set(side, -0.08, 0.02);
+      fork.rotation.x = -0.22;
+      this.frontForkGroup.add(fork);
+    }
+
+    const frontFender = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.07, 0.38), paintMat);
+    frontFender.position.set(0, -0.14, 0.08);
+    this.frontForkGroup.add(frontFender);
+
+    // Headlamp + Cowl + Amber Indicators
+    const headlamp = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.11, 0.12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xfff8d6 })
+    );
+    headlamp.rotation.x = Math.PI / 2;
+    headlamp.position.set(0, 0.16, 0.16);
+    const cowl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.2), paintMat);
+    cowl.position.set(0, 0.18, 0.08);
+    const flyscreen = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.16, 0.03),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.1, metalness: 0.8, transparent: true, opacity: 0.72 })
+    );
+    flyscreen.position.set(0, 0.34, 0.1);
+    flyscreen.rotation.x = -0.55;
+    const speedo = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.08, 0.06),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+    );
+    speedo.position.set(0, 0.35, 0.03);
+    speedo.rotation.x = -0.6;
+    this.frontForkGroup.add(headlamp, cowl, flyscreen, speedo);
+
+    for (const side of [-0.18, 0.18]) {
+      const ind = new THREE.Mesh(
+        new THREE.BoxGeometry(0.07, 0.05, 0.06),
+        new THREE.MeshBasicMaterial({ color: 0xff9f1c })
+      );
+      ind.position.set(side, 0.16, 0.12);
+      this.frontForkGroup.add(ind);
+    }
+
+    // Handlebars, grips & rear-view mirrors
+    const handlebar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.78, 8), frameMat);
+    handlebar.rotation.z = Math.PI / 2;
+    handlebar.position.set(0, 0.34, -0.04);
+    this.frontForkGroup.add(handlebar);
+
+    for (const side of [-0.36, 0.36]) {
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.14, 8), seatMat);
+      grip.rotation.z = Math.PI / 2;
+      grip.position.set(side, 0.34, -0.04);
+      const mirrorStem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.16, 6), frameMat);
+      mirrorStem.position.set(side * 0.85, 0.43, -0.02);
+      mirrorStem.rotation.z = -side * 0.5;
+      const mirrorHead = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.07, 0.03), frameMat);
+      mirrorHead.position.set(side * 0.96, 0.5, -0.02);
+      this.frontForkGroup.add(grip, mirrorStem, mirrorHead);
+    }
+
+    // Rider Torso, Arms, Legs & Chai Delivery Backpack
+    const jacketMat = new THREE.MeshStandardMaterial({ color: accentCol, roughness: 0.7 });
+    const jeansMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.3), jacketMat);
+    torso.position.set(0, 1.32, -0.14);
+    torso.rotation.x = 0.24;
+    this.chassisGroup.add(torso);
+
+    for (const side of [-0.24, 0.24]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.52), jacketMat);
+      arm.position.set(side * 1.1, 1.32, 0.18);
+      arm.rotation.x = 0.35;
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.48, 0.16), jeansMat);
+      leg.position.set(side * 0.92, 0.72, -0.04);
+      leg.rotation.x = -0.35;
+      this.chassisGroup.add(arm, leg);
+    }
+
+    const bag = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.52, 0.36), paintMat);
+    bag.position.set(0, 1.36, -0.44);
+    bag.rotation.x = 0.2;
+    this.chassisGroup.add(bag);
 
     // Parcel indicator crown (visible when carrying parcel)
     this.parcelBadge = new THREE.Mesh(
-      new THREE.SphereGeometry(0.42, 12, 12),
+      new THREE.SphereGeometry(0.36, 12, 12),
       new THREE.MeshBasicMaterial({ color: 0xffbe0b })
     );
-    this.parcelBadge.position.set(0, 3.1, -0.15);
+    this.parcelBadge.position.set(0, 2.55, -0.05);
     this.parcelBadge.visible = false;
-    this.group.add(this.parcelBadge);
+    this.chassisGroup.add(this.parcelBadge);
+
+    // Bun Maska Shield bubble (visible when shieldTimer > 0)
+    this.shieldMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1.45, 16, 12),
+      new THREE.MeshBasicMaterial({
+        color: 0x06d6a0,
+        transparent: true,
+        opacity: 0.22,
+        wireframe: true,
+      })
+    );
+    this.shieldMesh.position.set(0, 1.0, 0);
+    this.shieldMesh.visible = false;
+    this.chassisGroup.add(this.shieldMesh);
+
+    this.group.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
+    // Soft ground contact shadow directly under tires
+    const contactShadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.95, 16),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false })
+    );
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.scale.set(0.65, 1.35, 1);
+    contactShadow.position.set(0, 0.02, 0);
+    this.group.add(contactShadow);
   }
 
   clearHead() {
@@ -108,7 +334,7 @@ export class ScooterEntity {
         (gltf) => {
           this.clearHead();
           const model = gltf.scene;
-          model.scale.setScalar(0.65);
+          model.scale.setScalar(0.55);
           this.headSlot.add(model);
         },
         undefined,
@@ -123,14 +349,14 @@ export class ScooterEntity {
         (tex) => {
           this.clearHead();
           const faceBox = new THREE.Mesh(
-            new THREE.BoxGeometry(0.68, 0.68, 0.68),
+            new THREE.BoxGeometry(0.54, 0.54, 0.54),
             [
-              new THREE.MeshLambertMaterial({ color: 0xffd1a9 }),
-              new THREE.MeshLambertMaterial({ color: 0xffd1a9 }),
-              new THREE.MeshLambertMaterial({ color: 0x222222 }),
-              new THREE.MeshLambertMaterial({ color: 0xffd1a9 }),
-              new THREE.MeshLambertMaterial({ map: tex }), // front face
-              new THREE.MeshLambertMaterial({ color: 0x222222 }),
+              new THREE.MeshStandardMaterial({ color: 0xffd1a9 }),
+              new THREE.MeshStandardMaterial({ color: 0xffd1a9 }),
+              new THREE.MeshStandardMaterial({ color: 0x222222 }),
+              new THREE.MeshStandardMaterial({ color: 0xffd1a9 }),
+              new THREE.MeshStandardMaterial({ map: tex }),
+              new THREE.MeshStandardMaterial({ color: 0x222222 }),
             ]
           );
           this.headSlot.add(faceBox);
@@ -145,16 +371,16 @@ export class ScooterEntity {
   }
 
   buildDefaultHead() {
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.36, 14, 14),
-      new THREE.MeshLambertMaterial({ color: 0xffd1a9 })
+    const helmet = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 14, 14),
+      new THREE.MeshStandardMaterial({ color: new THREE.Color(this.config.color || '#ffbe0b'), roughness: 0.3 })
     );
     const visor = new THREE.Mesh(
-      new THREE.BoxGeometry(0.56, 0.22, 0.22),
-      new THREE.MeshLambertMaterial({ color: 0x111111 })
+      new THREE.BoxGeometry(0.42, 0.16, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.15, metalness: 0.6 })
     );
-    visor.position.set(0, 0.04, 0.26);
-    this.headSlot.add(head, visor);
+    visor.position.set(0, 0.02, 0.2);
+    this.headSlot.add(helmet, visor);
   }
 
   setFaceFromFile(file) {
@@ -174,36 +400,107 @@ export class ScooterEntity {
     this.x = x;
     this.z = z;
     this.heading = heading;
-    this.group.position.set(x, 0.12, z);
+    this.group.position.set(x, 0.08, z);
     this.group.rotation.y = heading;
   }
 
+  bumpSuspension(impulse = -0.9) {
+    this.suspVel += impulse;
+  }
+
   updatePhysics(dt, input, bounds, world = null) {
+    if (dt <= 0) return;
     if (this.boostTimer > 0) this.boostTimer -= dt;
     if (this.shieldTimer > 0) this.shieldTimer -= dt;
+
+    // Frame-rate independent exponential damping helper
+    const damp = (cur, target, lambda) => cur + (target - cur) * (1 - Math.exp(-lambda * dt));
+
+    let targetLean = 0;
+    let targetSteer = 0;
+    let targetPitch = 0;
+    let targetAngVel = 0;
+
     if (this.stunTimer > 0) {
       this.stunTimer -= dt;
-      this.speed *= 0.92;
-      this.group.rotation.z = Math.sin(performance.now() * 0.025) * 0.35;
+      this.speed *= Math.exp(-1.7 * dt);
+      targetLean = Math.sin(performance.now() * 0.025) * 0.45;
     } else {
-      this.group.rotation.z *= 0.85;
-      const top = this.boostTimer > 0 ? this.maxSpeed * 1.55 : this.maxSpeed;
-      const accel = this.boostTimer > 0 ? 52 : 34;
+      const top = (this.boostTimer > 0 && !input.inRespectZone)
+        ? this.maxSpeed * 1.45
+        : input.inRespectZone
+          ? this.maxSpeed * 0.4
+          : this.maxSpeed;
+      const accel = this.boostTimer > 0 ? 44 : 26;
+
+      // Support both digital (left/right) and proportional (-1..1 steerAxis) input
+      const turnInput = typeof input.steerAxis === 'number'
+        ? Math.max(-1, Math.min(1, input.steerAxis))
+        : (input.left ? 1 : 0) - (input.right ? 1 : 0);
+
+      const steerSens = input.steerSensitivity || 1.0;
+      const wetGrip = input.wetGrip || 1.0;
+      const speedAbs = Math.abs(this.speed);
+      const speedFactor = Math.min(1, speedAbs / 14);
+      const maxTurnRate = (input.drift && !input.inRespectZone ? 2.65 : 1.95) * steerSens * wetGrip * (this.speed >= 0 ? 1 : -1) * (0.3 + 0.7 * speedFactor);
+
+      if (speedAbs > 0.6 && Math.abs(turnInput) > 0.01) {
+        targetAngVel = turnInput * maxTurnRate;
+      }
+
+      // Smooth angular velocity for curved, continuous cornering (no 90-degree snaps)
+      this.angularVel = damp(this.angularVel, targetAngVel, 9.5);
+      this.heading += this.angularVel * dt;
+
+      // Cornering speed modulation: slow gently into tight turns, hold steady through apex, accelerate on exit
+      const turnSharpness = Math.min(1, Math.abs(this.angularVel) / 2.0);
+      const cornerTop = top * (1 - turnSharpness * (input.drift ? 0.24 : 0.16));
 
       if (input.forward) {
-        this.speed = Math.min(top, this.speed + accel * dt);
+        if (this.speed > cornerTop) {
+          // Gentle pre-turn / mid-turn scrub rather than sudden brake
+          this.speed = damp(this.speed, cornerTop, 2.8);
+          targetPitch = 0.02;
+        } else {
+          const exitScale = 1 - turnSharpness * 0.35;
+          this.speed = Math.min(cornerTop, this.speed + accel * exitScale * dt);
+          targetPitch = -0.045 * exitScale;
+        }
       } else if (input.backward) {
-        this.speed = Math.max(-16, this.speed - 36 * dt);
+        if (this.speed > 2) {
+          this.speed = Math.max(0, this.speed - 48 * wetGrip * dt);
+          targetPitch = 0.075;
+        } else {
+          this.speed = Math.max(-10, this.speed - 18 * dt);
+        }
       } else {
-        this.speed *= Math.pow(0.25, dt);
+        this.speed *= Math.exp(-0.88 * dt);
       }
 
-      const turnRate = (input.drift ? 3.2 : 2.3) * (this.speed >= 0 ? 1 : -1);
-      if (Math.abs(this.speed) > 1.2) {
-        if (input.left) this.heading += turnRate * dt;
-        if (input.right) this.heading -= turnRate * dt;
-      }
+      // Centripetal lean proportional to speed & curve sharpness, then straighten gradually
+      const centripetal = (this.speed * -this.angularVel) / 28;
+      targetLean = Math.max(-0.56, Math.min(0.56, centripetal * (input.drift ? 1.15 : 1.0)));
+      targetSteer = Math.max(-0.34, Math.min(0.34, this.angularVel * 0.16));
     }
+
+    // Smooth motorcycle lean, handlebar steering, and suspension spring (frame-rate independent)
+    this.leanAngle = damp(this.leanAngle, targetLean, 9.5);
+    this.steerAngle = damp(this.steerAngle, targetSteer, 11.5);
+    this.suspPitch = damp(this.suspPitch, targetPitch, 8.5);
+
+    this.suspVel += (-this.suspHeave * 95 - this.suspVel * 11) * dt;
+    this.suspHeave = Math.max(-0.12, Math.min(0.12, this.suspHeave + this.suspVel * dt));
+
+    this.leanGroup.rotation.z = this.leanAngle;
+    // Keep both wheels touching the road surface (clamp downward heave)
+    this.chassisGroup.position.y = Math.max(-0.04, this.suspHeave);
+    this.chassisGroup.rotation.x = this.suspPitch;
+    this.frontForkGroup.rotation.y = this.steerAngle;
+
+    // Spin wheels proportionally to speed
+    this.wheelSpin += (this.speed / 0.36) * dt;
+    if (this.frontWheel) this.frontWheel.rotation.x = this.wheelSpin;
+    if (this.rearWheel) this.rearWheel.rotation.x = this.wheelSpin;
 
     this.x += Math.sin(this.heading) * this.speed * dt;
     this.z += Math.cos(this.heading) * this.speed * dt;
@@ -212,18 +509,34 @@ export class ScooterEntity {
     this.x = Math.max(bounds.minX, Math.min(bounds.maxX, this.x));
     this.z = Math.max(bounds.minZ, Math.min(bounds.maxZ, this.z));
 
-    // Keep scooter strictly on Nanded cement roads (never sink or go off-road)
+    // Keep motorcycle smoothly on Nanded road network without curb jitter or clipping
     if (world && world.roadSegments?.length) {
       const snapped = world.snapToNearestRoad(this.x, this.z);
-      this.x = snapped.x;
-      this.z = snapped.z;
-      if (!snapped.onRoad) {
-        this.speed *= 0.9;
+      this.x = damp(this.x, snapped.x, snapped.onRoad ? 60 : 22);
+      this.z = damp(this.z, snapped.z, snapped.onRoad ? 60 : 22);
+
+      if (!snapped.onRoad && snapped.seg) {
+        // Gently align heading along the road tangent in the direction of travel so it curves cleanly off edges
+        const seg = snapped.seg;
+        const sdx = seg.x2 - seg.x1;
+        const sdz = seg.z2 - seg.z1;
+        const fwdDot = Math.sin(this.heading) * sdx + Math.cos(this.heading) * sdz;
+        const roadAngle = Math.atan2(fwdDot >= 0 ? sdx : -sdx, fwdDot >= 0 ? sdz : -sdz);
+        let diff = roadAngle - this.heading;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.heading += diff * (1 - Math.exp(-5.5 * dt));
+        this.speed *= Math.exp(-0.9 * dt);
       }
     }
 
-    this.group.position.set(this.x, 0.12, this.z);
+    const roadY = world?.roadTopY ?? 0.08;
+    this.group.position.set(this.x, roadY, this.z);
     this.group.rotation.y = this.heading;
     this.parcelBadge.visible = this.hasParcel;
+    if (this.shieldMesh) {
+      this.shieldMesh.visible = this.shieldTimer > 0;
+      if (this.shieldMesh.visible) this.shieldMesh.rotation.y += dt * 2.5;
+    }
   }
 }

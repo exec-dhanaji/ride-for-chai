@@ -5,7 +5,7 @@ export class Minimap {
     this.scale = 0.085; // ~1 km radius around player visible
   }
 
-  render(player, rivals, world, parcel, dropoff) {
+  render(player, rivals, world, parcel, dropoff, routeTarget = null) {
     const ctx = this.ctx;
     const w = this.canvas.width;
     const h = this.canvas.height;
@@ -73,6 +73,24 @@ export class Minimap {
       ctx.fillStyle = '#06d6a0';
       ctx.beginPath();
       ctx.arc(dx, dy, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Highlighted search route line
+    if (routeTarget) {
+      const tx = cx + (routeTarget.x - player.x) * this.scale;
+      const ty = cy + (routeTarget.z - player.z) * this.scale;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(tx, ty, 5, 0, Math.PI * 2);
       ctx.fill();
     }
 
