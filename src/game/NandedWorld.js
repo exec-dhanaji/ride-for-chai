@@ -176,22 +176,23 @@ export class NandedWorld {
     c.width = 256;
     c.height = 256;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = isNight ? '#161b22' : '#9c9378';
+    ctx.fillStyle = isNight ? '#131820' : '#73684f';
     ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 1600; i++) {
+    for (let i = 0; i < 2200; i++) {
       const x = Math.random() * 256;
       const y = Math.random() * 256;
-      const r = 1 + Math.random() * 3;
-      if (i % 5 === 0) {
-        ctx.fillStyle = isNight ? 'rgba(34, 65, 48, 0.35)' : 'rgba(92, 118, 68, 0.32)';
-      } else if (i % 2 === 0) {
-        ctx.fillStyle = isNight ? 'rgba(255,255,255,0.03)' : 'rgba(255,250,235,0.12)';
+      const r = 1 + Math.random() * 3.5;
+      if (i % 4 === 0) {
+        ctx.fillStyle = isNight ? 'rgba(28, 56, 38, 0.42)' : 'rgba(84, 114, 56, 0.42)';
+      } else if (i % 3 === 0) {
+        ctx.fillStyle = isNight ? 'rgba(90, 72, 52, 0.15)' : 'rgba(138, 112, 78, 0.28)';
       } else {
-        ctx.fillStyle = 'rgba(0,0,0,0.09)';
+        ctx.fillStyle = 'rgba(0,0,0,0.14)';
       }
       ctx.fillRect(x, y, r, r);
     }
     const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(160, 160);
@@ -335,22 +336,22 @@ export class NandedWorld {
     c.width = 256;
     c.height = 256;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = isNight ? '#282c34' : '#4a4e57';
+    ctx.fillStyle = isNight ? '#1c2028' : '#2f343d';
     ctx.fillRect(0, 0, 256, 256);
 
     // Subtle tire wear tracks in left & right lanes
-    ctx.fillStyle = isNight ? 'rgba(10,12,16,0.34)' : 'rgba(25,28,34,0.22)';
+    ctx.fillStyle = isNight ? 'rgba(8,10,14,0.38)' : 'rgba(18,20,26,0.28)';
     ctx.fillRect(42, 0, 42, 256);
     ctx.fillRect(172, 0, 42, 256);
 
     // Fine asphalt stone aggregate speckle
     for (let i = 0; i < 2400; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.12)';
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.16)';
       ctx.fillRect(Math.random() * 256, Math.random() * 256, 1.5, 1.5);
     }
 
     // Realistic hairline asphalt cracks
-    ctx.strokeStyle = 'rgba(12,14,18,0.45)';
+    ctx.strokeStyle = 'rgba(10,12,16,0.5)';
     ctx.lineWidth = 1.2;
     for (let k = 0; k < 5; k++) {
       let cx = Math.random() * 256;
@@ -366,7 +367,7 @@ export class NandedWorld {
     }
 
     // Concrete / tar expansion seams
-    ctx.strokeStyle = 'rgba(0,0,0,0.26)';
+    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
     ctx.lineWidth = 2;
     for (const y of [64, 192]) {
       ctx.beginPath();
@@ -376,6 +377,7 @@ export class NandedWorld {
     }
 
     const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     return tex;
@@ -2513,7 +2515,7 @@ export class NandedWorld {
       if (!lm) continue;
 
       const g = new THREE.Group();
-      this.placeGroupOffRoad(g, lm.x, lm.z, 8.5, 5);
+      this.placeGroupOffRoad(g, lm.x, lm.z, 8.5, 14);
 
       const stoneMat = new THREE.MeshLambertMaterial({ color: 0x5c5852 });
       const trimMat = new THREE.MeshLambertMaterial({ color: 0xd4af37 });
@@ -2682,56 +2684,109 @@ export class NandedWorld {
 
   createVehicleMesh(kind) {
     const g = new THREE.Group();
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.12, metalness: 0.72 });
+    const headMat = new THREE.MeshBasicMaterial({ color: 0xfff3bf });
+    const tailMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const addWheels = (xs, zs, r = 0.36, w = 0.24) => {
+      const geo = new THREE.CylinderGeometry(r, r, w, 12);
+      for (const x of xs) {
+        for (const z of zs) {
+          const wh = new THREE.Mesh(geo, tireMat);
+          wh.rotation.z = Math.PI / 2;
+          wh.position.set(x, r, z);
+          g.add(wh);
+        }
+      }
+    };
+    const addLights = (halfW, y, fz, rz, plateCol = 0xf8fafc) => {
+      for (const sx of [-1, 1]) {
+        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.08), headMat);
+        hl.position.set(sx * (halfW - 0.26), y, fz);
+        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.08), tailMat);
+        tl.position.set(sx * (halfW - 0.26), y, rz);
+        g.add(hl, tl);
+      }
+      const plate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.62, 0.18, 0.06),
+        new THREE.MeshBasicMaterial({ color: plateCol })
+      );
+      plate.position.set(0, y - 0.18, rz);
+      g.add(plate);
+    };
+
     if (kind === 'rickshaw') {
       const body = new THREE.Mesh(
-        new THREE.BoxGeometry(1.8, 1.6, 2.8),
-        new THREE.MeshLambertMaterial({ color: 0x151515 })
+        new THREE.BoxGeometry(1.72, 1.35, 2.7),
+        new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.65 })
       );
-      body.position.y = 1.05;
+      body.position.y = 0.98;
       const roof = new THREE.Mesh(
-        new THREE.BoxGeometry(1.75, 0.35, 2.6),
-        new THREE.MeshLambertMaterial({ color: 0xffbe0b })
+        new THREE.BoxGeometry(1.76, 0.38, 2.65),
+        new THREE.MeshStandardMaterial({ color: 0xffbe0b, roughness: 0.5 })
       );
-      roof.position.y = 2.0;
-      g.add(body, roof);
+      roof.position.y = 1.84;
+      const wind = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.58, 0.08), glassMat);
+      wind.position.set(0, 1.42, 1.36);
+      g.add(body, roof, wind);
+      addWheels([-0.82, 0.82], [-0.9], 0.28, 0.2);
+      addWheels([0], [1.05], 0.28, 0.2);
+      addLights(0.82, 0.72, 1.36, -1.36, 0xffbe0b);
     } else if (kind === 'bus') {
       const lower = new THREE.Mesh(
-        new THREE.BoxGeometry(2.6, 1.8, 7.6),
-        new THREE.MeshLambertMaterial({ color: 0xd62828 })
+        new THREE.BoxGeometry(2.58, 1.65, 7.6),
+        new THREE.MeshStandardMaterial({ color: 0xd62828, roughness: 0.55 })
       );
-      lower.position.y = 1.25;
+      lower.position.y = 1.28;
       const upper = new THREE.Mesh(
-        new THREE.BoxGeometry(2.55, 1.2, 7.4),
-        new THREE.MeshLambertMaterial({ color: 0xf8f9fa })
+        new THREE.BoxGeometry(2.54, 1.25, 7.45),
+        new THREE.MeshStandardMaterial({ color: 0xf8f9fa, roughness: 0.45 })
       );
-      upper.position.y = 2.75;
-      g.add(lower, upper);
+      upper.position.y = 2.72;
+      const wind = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.95, 0.08), glassMat);
+      wind.position.set(0, 2.45, 3.76);
+      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.72, 6.2), glassMat);
+      sideGlass.position.set(0, 2.55, -0.1);
+      g.add(lower, upper, wind, sideGlass);
+      addWheels([-1.25, 1.25], [-2.4, 2.3], 0.48, 0.34);
+      addLights(1.22, 0.88, 3.81, -3.81, 0xffbe0b);
     } else if (kind === 'tempo') {
       const cab = new THREE.Mesh(
-        new THREE.BoxGeometry(2.1, 1.9, 2.0),
-        new THREE.MeshLambertMaterial({ color: 0x3a86ff })
+        new THREE.BoxGeometry(2.08, 1.8, 1.95),
+        new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.5 })
       );
-      cab.position.set(0, 1.15, 1.6);
+      cab.position.set(0, 1.25, 1.65);
+      const wind = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.72, 0.08), glassMat);
+      wind.position.set(0, 1.65, 2.64);
       const cargo = new THREE.Mesh(
-        new THREE.BoxGeometry(2.2, 2.1, 3.6),
-        new THREE.MeshLambertMaterial({ color: 0xadb5bd })
+        new THREE.BoxGeometry(2.22, 2.05, 3.7),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.75 })
       );
-      cargo.position.set(0, 1.3, -1.2);
-      g.add(cab, cargo);
+      cargo.position.set(0, 1.4, -1.2);
+      g.add(cab, wind, cargo);
+      addWheels([-1.05, 1.05], [-2.1, 1.7], 0.42, 0.3);
+      addLights(1.02, 0.8, 2.64, -3.06, 0xffbe0b);
     } else {
-      const colors = [0xffffff, 0xc0c0c0, 0x2b2d42, 0xe63946];
+      const colors = [0xf8fafc, 0xcbd5e1, 0x334155, 0xdc2626];
       const col = colors[Math.floor(Math.random() * colors.length)];
       const body = new THREE.Mesh(
-        new THREE.BoxGeometry(2.0, 1.0, 4.2),
-        new THREE.MeshLambertMaterial({ color: col })
+        new THREE.BoxGeometry(1.96, 0.82, 4.15),
+        new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.25 })
       );
-      body.position.y = 0.78;
+      body.position.y = 0.72;
       const cabin = new THREE.Mesh(
-        new THREE.BoxGeometry(1.75, 0.75, 2.2),
-        new THREE.MeshLambertMaterial({ color: 0x222222 })
+        new THREE.BoxGeometry(1.68, 0.68, 2.15),
+        glassMat
       );
-      cabin.position.set(0, 1.55, -0.2);
-      g.add(body, cabin);
+      cabin.position.set(0, 1.44, -0.15);
+      const roof = new THREE.Mesh(
+        new THREE.BoxGeometry(1.56, 0.08, 1.6),
+        new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.25 })
+      );
+      roof.position.set(0, 1.79, -0.18);
+      g.add(body, cabin, roof);
+      addWheels([-0.96, 0.96], [-1.3, 1.3], 0.32, 0.22);
+      addLights(0.95, 0.68, 2.08, -2.08, 0xf8fafc);
     }
     return g;
   }

@@ -675,7 +675,8 @@ function checkParcelAndPickups(now) {
           v._bumpCooldownUntil = now + 1600;
           player.speed *= 0.72;
           player.bumpSuspension(-0.55);
-          const sep = world.snapToNearestRoad(player.x + nx * 0.9, player.z + nz * 0.9);
+          const pushDist = isHeavy ? 1.85 : 1.05;
+          const sep = world.snapToNearestRoad(player.x + nx * pushDist, player.z + nz * pushDist);
           player.x = sep.x;
           player.z = sep.z;
           const avoidDir = (nx * Math.cos(v.heading || 0) - nz * Math.sin(v.heading || 0)) >= 0 ? -1 : 1;
@@ -981,8 +982,8 @@ function animate(now) {
     : null;
   const dParcel = !player.hasParcel && roadDist != null ? roadDist : Math.round(Math.hypot(player.x - parcel.x, player.z - parcel.z));
   const dDrop = player.hasParcel && roadDist != null ? roadDist : Math.round(Math.hypot(player.x - dropoff.x, player.z - dropoff.z));
-  parcelDistEl.textContent = player.hasParcel ? 'COLLECTED ✓' : `${parcel.name || 'Chai Spot'} · ${dParcel} m`;
-  dropoffDistEl.textContent = `${dropoff.name} · ${dDrop} m`;
+  parcelDistEl.textContent = player.hasParcel ? 'COLLECTED ✓' : `${parcel.name || 'Chai Spot'} · ${dParcel}\u00A0m`;
+  dropoffDistEl.textContent = `${dropoff.name} · ${dDrop}\u00A0m`;
 
   const tSec = Math.max(0, Math.floor(gameMode === 'deathmatch' ? matchTimeLeft : elapsedMatch));
   const mm = String(Math.floor(tSec / 60)).padStart(2, '0');
