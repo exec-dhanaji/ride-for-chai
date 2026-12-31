@@ -55,6 +55,7 @@ export class NandedWorld {
     this.scene.add(this.group);
 
     this.landmarks = [];
+    this.places = [];
     this.roads = [];
     this.railways = [];
     this.water = [];
@@ -95,6 +96,7 @@ export class NandedWorld {
     }
 
     this.landmarks = mapData.landmarks ? [...mapData.landmarks] : [...FALLBACK_LANDMARKS];
+    this.places = Array.isArray(mapData.places) ? [...mapData.places] : [];
     for (const flm of FALLBACK_LANDMARKS) {
       if (!this.landmarks.some((l) => l.id === flm.id)) {
         this.landmarks.push(flm);
@@ -110,7 +112,7 @@ export class NandedWorld {
     }
 
     this.buildGround(isNight);
-    this.buildGodavariRiver(mapData.water || []);
+    this.buildGodavariRiver(mapData.water || [], isNight);
     this.buildCementRoads(this.roads, isNight);
     this.buildRoadSpatialGrid();
     this.buildRoadGraph();
@@ -210,7 +212,7 @@ export class NandedWorld {
     this.group.add(ground);
   }
 
-  buildGodavariRiver(waterWays = []) {
+  buildGodavariRiver(waterWays = [], isNight = false) {
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 256;
@@ -420,6 +422,18 @@ export class NandedWorld {
     const dashIdx = [];
     let dashVert = 0;
 
+    const junctionNodes = new Map();
+    const addJunctionCap = (jx, jz, halfW, ry) => {
+      const key = `${Math.round(jx * 2) / 2},${Math.round(jz * 2) / 2}`;
+      const existing = junctionNodes.get(key);
+      if (!existing) {
+        junctionNodes.set(key, { x: jx, z: jz, halfW, ry });
+      } else {
+        if (halfW > existing.halfW) existing.halfW = halfW;
+        if (ry > existing.ry) existing.ry = ry;
+      }
+    };
+
     const edgePos = [];
     const edgeNorm = [];
     const edgeIdx = [];
@@ -505,6 +519,8 @@ export class NandedWorld {
         roadUv.push(0, 0, 1, 0, 0, len / 12, 1, len / 12);
         roadIdx.push(roadVert, roadVert + 1, roadVert + 2, roadVert + 1, roadVert + 3, roadVert + 2);
         roadVert += 4;
+        addJunctionCap(x1, z1, halfW, ry);
+        addJunctionCap(x2, z2, halfW, ry);
 
         // 3D Center Median Divider on wide trunk/primary roads (trimmed clear of intersections)
         const trim = halfW + 3.5;
@@ -586,6 +602,31 @@ export class NandedWorld {
             }
           }
         }
+      }
+    }
+
+    // Seal all road bends, intersections, and junctions with merged circular asphalt caps
+    const capSides = 10;
+    for (const node of junctionNodes.values()) {
+      const { x: jx, z: jz, halfW: r, ry } = node;
+      const centerIdx = roadVert;
+      roadPos.push(jx, ry, jz);
+      roadNorm.push(0, 1, 0);
+      roadUv.push(0.5, 0.5);
+      roadVert++;
+      for (let s = 0; s < capSides; s++) {
+        const ang = (s / capSides) * Math.PI * 2;
+        const cx = jx + Math.cos(ang) * r;
+        const cz = jz + Math.sin(ang) * r;
+        roadPos.push(cx, ry, cz);
+        roadNorm.push(0, 1, 0);
+        roadUv.push(0.5 + Math.cos(ang) * 0.5, 0.5 + Math.sin(ang) * 0.5);
+        roadVert++;
+      }
+      for (let s = 0; s < capSides; s++) {
+        const a = centerIdx + 1 + s;
+        const b = centerIdx + 1 + ((s + 1) % capSides);
+        roadIdx.push(centerIdx, b, a);
       }
     }
 
@@ -1109,34 +1150,59 @@ export class NandedWorld {
   }
 
   buildSpecialDistricts(isNight) {
-    // 1. HAZUR SAHIB NANDED RAILWAY STATION (NED)
+    // 1. HAZUR SAHIB NANDED RAILWAY STATION (NED) — Open Ride-In Forecourt & Portico
     const stLm = this.landmarks.find((l) => l.id === 'railway_station');
     if (stLm) {
       const g = new THREE.Group();
-      this.placeGroupOffRoad(g, stLm.x, stLm.z, 16);
+      this.placeGroupOffRoad(g, stLm.x, stLm.z, 18);
 
+      // Paved station forecourt apron so rider can ride straight into the portico
+      const apron = new THREE.Mesh(
+        new THREE.BoxGeometry(38, 0.08, 22),
+        new THREE.MeshStandardMaterial({ color: isNight ? 0x334155 : 0xcbd5e1, roughness: 0.9 })
+      );
+      apron.position.set(0, 0.04, 2);
+      apron.receiveShadow = true;
+
+      // Main station building set back so the front portico & drop-off lane stay open
       const mainHall = new THREE.Mesh(
-        new THREE.BoxGeometry(34, 8.5, 14),
+        new THREE.BoxGeometry(34, 8.5, 9),
         new THREE.MeshLambertMaterial({ color: isNight ? 0x4a3b32 : 0xf4e4c1 })
       );
-      mainHall.position.y = 4.25;
+      mainHall.position.set(0, 4.25, -7.5);
       const roof = new THREE.Mesh(
-        new THREE.BoxGeometry(36, 1.2, 15.5),
+        new THREE.BoxGeometry(36, 1.1, 10.5),
         new THREE.MeshLambertMaterial({ color: 0xb5342a })
       );
-      roof.position.y = 9.0;
+      roof.position.set(0, 9.0, -7.5);
       const dome = new THREE.Mesh(
         new THREE.CylinderGeometry(3.2, 3.8, 3.5, 12),
         new THREE.MeshLambertMaterial({ color: 0xd4af37 })
       );
-      dome.position.y = 11.2;
-      const signTex = this.makeSignTexture('HAZUR SAHIB NANDED STATION', 'INDIAN RAILWAYS · NED', '#9b1c1c', '#ffd166');
+      dome.position.set(0, 11.2, -7.5);
+
+      // Open ride-through portico canopy (clear span in center, pillars only on outer edges)
+      const portico = new THREE.Mesh(
+        new THREE.BoxGeometry(34, 0.65, 10),
+        new THREE.MeshLambertMaterial({ color: 0x9b1c1c })
+      );
+      portico.position.set(0, 5.6, 2.0);
+      const pillarMat = new THREE.MeshLambertMaterial({ color: isNight ? 0x64748b : 0xe2e8f0 });
+      for (const px of [-15.5, 15.5]) {
+        for (const pz of [-2.2, 6.2]) {
+          const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 5.6, 10), pillarMat);
+          col.position.set(px, 2.8, pz);
+          g.add(col);
+        }
+      }
+
+      const signTex = this.makeSignTexture('HAZUR SAHIB NANDED STATION', 'INDIAN RAILWAYS · NED · DROP-OFF BAY', '#9b1c1c', '#ffd166');
       const sign = new THREE.Mesh(
-        new THREE.BoxGeometry(26, 3.6, 0.6),
+        new THREE.BoxGeometry(26, 3.2, 0.5),
         new THREE.MeshBasicMaterial({ map: signTex })
       );
-      sign.position.set(0, 7.2, 7.4);
-      g.add(mainHall, roof, dome, sign);
+      sign.position.set(0, 7.6, 6.9);
+      g.add(apron, mainHall, roof, dome, portico, sign);
       this.group.add(g);
     }
 
@@ -1172,29 +1238,49 @@ export class NandedWorld {
       this.group.add(g);
     }
 
-    // 3. NANDED CENTRAL BUS STAND (MSRTC)
+    // 3. NANDED CENTRAL BUS STAND (MSRTC) — Open Drive-Through Bays
     const busLm = this.landmarks.find((l) => l.id === 'bus_stand');
     if (busLm) {
       const g = new THREE.Group();
-      this.placeGroupOffRoad(g, busLm.x, busLm.z, 16);
+      this.placeGroupOffRoad(g, busLm.x, busLm.z, 18);
+
+      // Paved drive-through bus stand apron
+      const apron = new THREE.Mesh(
+        new THREE.BoxGeometry(36, 0.08, 20),
+        new THREE.MeshStandardMaterial({ color: isNight ? 0x334155 : 0xcbd5e1, roughness: 0.9 })
+      );
+      apron.position.set(0, 0.04, 0);
+      apron.receiveShadow = true;
+
+      // Ticket & waiting concourse along the back edge
+      const concourse = new THREE.Mesh(
+        new THREE.BoxGeometry(32, 3.6, 3.5),
+        new THREE.MeshLambertMaterial({ color: isNight ? 0x475569 : 0xf1f5f9 })
+      );
+      concourse.position.set(0, 1.8, -7.2);
+
       const canopy = new THREE.Mesh(
-        new THREE.BoxGeometry(30, 0.9, 14),
+        new THREE.BoxGeometry(34, 0.9, 15),
         new THREE.MeshLambertMaterial({ color: 0xd62828 })
       );
-      canopy.position.y = 6.2;
-      g.add(canopy);
-      for (let x of [-13, 0, 13]) {
-        const col = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.4, 0.4, 6.2, 8),
-          new THREE.MeshLambertMaterial({ color: 0x333333 })
-        );
-        col.position.set(x, 3.1, 0);
-        g.add(col);
+      canopy.position.set(0, 6.2, 0);
+      g.add(apron, concourse, canopy);
+
+      // Perimeter pillars only (no center pillar blocking the rider!)
+      for (const x of [-15.5, 15.5]) {
+        for (const z of [-6.0, 6.0]) {
+          const col = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.4, 0.4, 6.2, 8),
+            new THREE.MeshLambertMaterial({ color: 0x333333 })
+          );
+          col.position.set(x, 3.1, z);
+          g.add(col);
+        }
       }
-      // Parked MSRTC Buses
-      for (let b = -1; b <= 1; b += 2) {
+      // Parked MSRTC Buses tucked into outer bays, leaving wide center ride-through lane
+      for (const bx of [-11.2, 11.2]) {
         const bus = this.createVehicleMesh('bus');
-        bus.position.set(b * 6.5, 0.08, 2);
+        bus.position.set(bx, 0.08, -1.5);
         g.add(bus);
       }
       const busSign = new THREE.Mesh(
@@ -1203,7 +1289,7 @@ export class NandedWorld {
           map: this.makeSignTexture('NANDED CENTRAL BUS STAND', 'MSRTC · LAL PARI TERMINAL', '#b91c1c', '#ffbe0b'),
         })
       );
-      busSign.position.set(0, 8.2, 6.8);
+      busSign.position.set(0, 8.2, 7.2);
       g.add(busSign);
       this.group.add(g);
     }
@@ -1508,24 +1594,25 @@ export class NandedWorld {
     const railMat = new THREE.MeshStandardMaterial({ color: isNight ? 0x374151 : 0xd1d5db, roughness: 0.7 });
     const pierMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.9 });
 
-    // Place 3D bridge decks, railings & piers on real OpenStreetMap bridge ways
+    // Place 3D bridge decks, railings, piers & flyover gantries on real OpenStreetMap bridge ways
     const osmBridges = this.roads.filter((r) => r.bridge && r.points?.length >= 2);
+    const labeledBridges = new Set();
     if (osmBridges.length > 0) {
       for (const bRoad of osmBridges) {
         const pts = bRoad.points;
-        const w = (bRoad.width || 12) + 2;
+        const rw = bRoad.width || 12;
         for (let i = 0; i < pts.length - 1; i++) {
           const [x1, z1] = pts[i];
           const [x2, z2] = pts[i + 1];
           const len = Math.hypot(x2 - x1, z2 - z1);
-          if (len < 6) continue;
+          if (len < 2) continue;
           const mx = (x1 + x2) * 0.5;
           const mz = (z1 + z2) * 0.5;
           const dx = x2 - x1;
           const dz = z2 - z1;
           const nx = -dz / len;
           const nz = dx / len;
-          const halfRail = (bRoad.width || 12) * 0.5 + 0.55;
+          const halfRail = rw * 0.5 + 0.55;
 
           const g = new THREE.Group();
           g.position.set(mx, 0, mz);
@@ -1540,13 +1627,13 @@ export class NandedWorld {
             rail.position.set(sideSign * halfRail, 0.52, 0);
             rail.castShadow = true;
             const coping = new THREE.Mesh(
-              new THREE.BoxGeometry(0.46, 0.14, len),
-              new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.7 })
+              new THREE.BoxGeometry(0.48, 0.16, len),
+              new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.65 })
             );
-            coping.position.set(sideSign * halfRail, 1.02, 0);
+            coping.position.set(sideSign * halfRail, 1.04, 0);
             g.add(rail, coping);
 
-            if (len > 16) {
+            if (len > 14) {
               const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 4.2, 6), pierMat);
               post.position.set(sideSign * halfRail, 2.9, 0);
               const bulb = new THREE.Mesh(
@@ -1557,12 +1644,27 @@ export class NandedWorld {
               g.add(post, bulb);
             }
           }
-          if (len > 20) {
+          if (len > 18) {
             const pier = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.5, 4.0, 10), pierMat);
             pier.position.set(0, -1.8, 0);
-            const cap = new THREE.Mesh(new THREE.BoxGeometry((bRoad.width || 12) + 0.5, 0.65, 2.2), deckMat);
+            const cap = new THREE.Mesh(new THREE.BoxGeometry(rw + 0.5, 0.65, 2.2), deckMat);
             cap.position.set(0, -0.25, 0);
             g.add(pier, cap);
+          }
+          // Overhead name gantry once per named bridge/flyover
+          if (i === 0 && bRoad.name && !labeledBridges.has(bRoad.name) && len > 10) {
+            labeledBridges.add(bRoad.name);
+            const spanW = rw + 1.4;
+            const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 6.2, 8), pierMat);
+            postL.position.set(-spanW * 0.5, 3.1, 0);
+            const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 6.2, 8), pierMat);
+            postR.position.set(spanW * 0.5, 3.1, 0);
+            const board = new THREE.Mesh(
+              new THREE.BoxGeometry(spanW, 1.5, 0.32),
+              new THREE.MeshBasicMaterial({ map: this.makeSignTexture(bRoad.name.toUpperCase(), 'NANDED BRIDGE / FLYOVER', '#0f172a', '#38bdf8') })
+            );
+            board.position.set(0, 6.0, 0);
+            g.add(postL, postR, board);
           }
           this.group.add(g);
         }

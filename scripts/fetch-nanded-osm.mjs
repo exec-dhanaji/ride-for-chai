@@ -15,6 +15,12 @@ const CENTER_LAT = (BBOX.south + BBOX.north) / 2;
 const CENTER_LON = (BBOX.west + BBOX.east) / 2;
 const METERS_PER_DEG_LAT = 111320;
 const METERS_PER_DEG_LON = 111320 * Math.cos((CENTER_LAT * Math.PI) / 180);
+const BOUNDS = {
+  minX: Math.round((BBOX.west - CENTER_LON) * METERS_PER_DEG_LON),
+  maxX: Math.round((BBOX.east - CENTER_LON) * METERS_PER_DEG_LON),
+  minZ: Math.round(-(BBOX.north - CENTER_LAT) * METERS_PER_DEG_LAT),
+  maxZ: Math.round(-(BBOX.south - CENTER_LAT) * METERS_PER_DEG_LAT),
+};
 
 function latLonToXZ(lat, lon) {
   const x = (lon - CENTER_LON) * METERS_PER_DEG_LON;
@@ -36,10 +42,17 @@ const LANDMARKS = [
   { id: 'bus_stand', name: 'Nanded Central Bus Stand', lat: 19.15941, lon: 77.30612, color: '#ff9f1c', type: 'bus', category: 'Transport' },
   { id: 'nanded_airport', name: 'Shri Guru Gobind Singh Ji Airport', lat: 19.1830, lon: 77.3220, color: '#6366f1', type: 'airport', category: 'Transport' },
 
-  // Bridges & Flyovers
+  // Bridges & Flyovers (all major verified OSM bridges & flyovers in Nanded)
   { id: 'asna_bridge', name: 'Asna Bridge (NH-161 / NH-361)', lat: 19.18112, lon: 77.34855, color: '#0ea5e9', type: 'bridge', category: 'Bridge' },
   { id: 'hingoli_gate_flyover', name: 'Hingoli Gate Flyover', lat: 19.16043, lon: 77.31614, color: '#0ea5e9', type: 'bridge', category: 'Bridge' },
-  { id: 'vazirabad_bridge', name: 'Vazirabad Road Bridge', lat: 19.15990, lon: 77.30673, color: '#0ea5e9', type: 'bridge', category: 'Bridge' },
+  { id: 'vazirabad_bridge', name: 'Vazirabad Road Bridge (ROB)', lat: 19.15990, lon: 77.30673, color: '#0ea5e9', type: 'bridge', category: 'Bridge' },
+  { id: 'station_road_rob', name: 'Station Road / Bafna Bridge', lat: 19.16160, lon: 77.32286, color: '#0ea5e9', type: 'bridge', category: 'Bridge' },
+  { id: 'govardhan_bridge', name: 'Govardhan Ghat Godavari Bridge', lat: 19.14426, lon: 77.31785, color: '#0ea5e9', type: 'bridge', category: 'Bridge' },
+  { id: 'new_godavari_bridge', name: 'New Godavari River Bridge (Kautha Rd)', lat: 19.14665, lon: 77.30816, color: '#0ea5e9', type: 'bridge', category: 'Bridge' },
+  { id: 'sh44_godavari_bridge', name: 'SH-44 Godavari Bridge (East)', lat: 19.14611, lon: 77.34037, color: '#0ea5e9', type: 'bridge', category: 'Bridge' },
+  { id: 'vishnupuri_flyover', name: 'NH-50 / NH-361 Vishnupuri Flyover', lat: 19.11186, lon: 77.29099, color: '#0ea5e9', type: 'bridge', category: 'Bridge' },
+  { id: 'bypass_flyover_ne', name: 'NH-61 / NH-361 Bypass Flyover (North-East)', lat: 19.19422, lon: 77.34094, color: '#0ea5e9', type: 'bridge', category: 'Bridge' },
+  { id: 'bypass_flyover_east', name: 'NH-161 / NH-361 Bypass Bridge (East)', lat: 19.17030, lon: 77.34941, color: '#0ea5e9', type: 'bridge', category: 'Bridge' },
 
   // Chowks, Roads & Statues
   { id: 'iti_corner', name: 'ITI Corner', lat: 19.1665, lon: 77.3145, color: '#118ab2', type: 'chowk', category: 'Chowk & Road' },
@@ -124,14 +137,46 @@ const query = `
   way["building"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
   way["amenity"="college"](19.167,77.309,19.1725,77.3145);
   way["man_made"="water_tower"](19.167,77.309,19.1725,77.3145);
+  nwr["amenity"~"^(university|college|school|hospital|clinic|doctors|pharmacy|place_of_worship|bus_station|bank|fuel|police|fire_station|post_office|marketplace|library|restaurant|cafe|fast_food|cinema|theatre|community_centre|townhall|parking|toilets)$"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+  nwr["shop"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+  nwr["tourism"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+  nwr["historic"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+  nwr["leisure"~"^(park|garden|playground|pitch|sports_centre|stadium|sports_hall)$"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+  nwr["office"~"^(government|company|administrative)$"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+  nwr["public_transport"~"^(station|stop_position|platform)$"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+  nwr["railway"~"^(station|halt|tram_stop)$"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
+  nwr["man_made"~"^(bridge|water_tower)$"](${BBOX.south},${BBOX.west},${BBOX.north},${BBOX.east});
 );
-out body;
+out body center;
 >;
 out skel qt;
 `;
 
 function round1(v) {
   return Math.round(v * 10) / 10;
+}
+
+function getPlaceCategory(tags = {}) {
+  if (tags.amenity) return tags.amenity.replaceAll('_', ' ');
+  if (tags.shop) return 'shop';
+  if (tags.tourism) return tags.tourism.replaceAll('_', ' ');
+  if (tags.historic) return tags.historic.replaceAll('_', ' ');
+  if (tags.leisure) return tags.leisure.replaceAll('_', ' ');
+  if (tags.office) return tags.office.replaceAll('_', ' ');
+  if (tags.public_transport) return tags.public_transport.replaceAll('_', ' ');
+  if (tags.railway) return tags.railway.replaceAll('_', ' ');
+  if (tags.man_made) return tags.man_made.replaceAll('_', ' ');
+  return '';
+}
+
+function getPlaceColor(tags = {}) {
+  if (tags.amenity === 'place_of_worship' || tags.religion) return '#f59e0b';
+  if (tags.amenity === 'hospital' || tags.amenity === 'clinic' || tags.healthcare) return '#ef476f';
+  if (tags.amenity === 'college' || tags.amenity === 'school' || tags.amenity === 'university') return '#10b981';
+  if (tags.shop || tags.amenity === 'restaurant' || tags.amenity === 'cafe' || tags.amenity === 'fast_food') return '#f97316';
+  if (tags.railway || tags.public_transport || tags.amenity === 'bus_station') return '#3a86ff';
+  if (tags.historic || tags.tourism) return '#d97706';
+  return '#38bdf8';
 }
 
 function clipSegmentToBounds(x0, z0, x1, z1, bounds, id0 = null, id1 = null) {
@@ -265,18 +310,37 @@ async function fetchOSM() {
 
   const data = await res.json();
   const nodes = new Map();
+  const places = [];
+  const placeIds = new Set();
   for (const el of data.elements) {
     if (el.type === 'node') {
       nodes.set(el.id, latLonToXZ(el.lat, el.lon));
     }
+    const category = getPlaceCategory(el.tags);
+    const name = el.tags?.name || el.tags?.['name:en'] || el.tags?.official_name || el.tags?.brand;
+    const lat = el.lat ?? el.center?.lat;
+    const lon = el.lon ?? el.center?.lon;
+    if (!category || !name || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const id = `osm_${el.type}_${el.id}`;
+    if (placeIds.has(id)) continue;
+    const [x, z] = latLonToXZ(lat, lon);
+    if (x < BOUNDS.minX || x > BOUNDS.maxX || z < BOUNDS.minZ || z > BOUNDS.maxZ) continue;
+    placeIds.add(id);
+    places.push({
+      id,
+      name,
+      lat,
+      lon,
+      x,
+      z,
+      category,
+      type: el.tags.amenity || el.tags.shop || el.tags.tourism || el.tags.historic || el.tags.leisure || el.tags.office || el.tags.public_transport || el.tags.railway || el.tags.man_made || 'place',
+      color: getPlaceColor(el.tags),
+      source: 'OpenStreetMap',
+    });
   }
 
-  const boundsMeters = {
-    minX: Math.round((BBOX.west - CENTER_LON) * METERS_PER_DEG_LON),
-    maxX: Math.round((BBOX.east - CENTER_LON) * METERS_PER_DEG_LON),
-    minZ: Math.round(-(BBOX.north - CENTER_LAT) * METERS_PER_DEG_LAT),
-    maxZ: Math.round(-(BBOX.south - CENTER_LAT) * METERS_PER_DEG_LAT),
-  };
+  const boundsMeters = BOUNDS;
 
   const roads = [];
   const railways = [];
@@ -432,6 +496,21 @@ async function fetchOSM() {
     return { ...lm, x, z };
   });
 
+  // Avoid displaying the same real place twice when it is both a curated
+  // landmark and an OSM feature, or when OSM maps it as both a node and a way.
+  const curatedNames = new Set(landmarks.map((lm) => lm.name.trim().toLowerCase()));
+  const uniquePlaces = [];
+  const byName = new Map();
+  for (const place of places) {
+    const nameKey = place.name.trim().toLowerCase();
+    if (curatedNames.has(nameKey)) continue;
+    const siblings = byName.get(nameKey) || [];
+    if (siblings.some((p) => Math.hypot(p.x - place.x, p.z - place.z) < 35)) continue;
+    siblings.push(place);
+    byName.set(nameKey, siblings);
+    uniquePlaces.push(place);
+  }
+
   const out = {
     meta: {
       city: 'Nanded',
@@ -444,9 +523,11 @@ async function fetchOSM() {
       railwayCount: railways.length,
       buildingCount: buildings.length,
       landmarkCount: landmarks.length,
+      placeCount: uniquePlaces.length,
       unconfirmedPlaces: UNCONFIRMED_PLACES,
     },
     landmarks,
+    places: uniquePlaces,
     roads,
     railways,
     buildings,
@@ -457,7 +538,7 @@ async function fetchOSM() {
   const outPath = path.resolve('public/data/nanded-map.json');
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, JSON.stringify(out));
-  console.log(`Saved Nanded map: ${roads.length} roads, ${railways.length} railways, ${buildings.length} buildings -> ${outPath}`);
+  console.log(`Saved Nanded map: ${roads.length} roads, ${railways.length} railways, ${buildings.length} buildings, ${uniquePlaces.length} searchable places -> ${outPath}`);
 }
 
 fetchOSM().catch((err) => {

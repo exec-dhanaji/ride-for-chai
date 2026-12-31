@@ -768,14 +768,13 @@ export class ScooterEntity {
     this.x = Math.max(bounds.minX, Math.min(bounds.maxX, this.x));
     this.z = Math.max(bounds.minZ, Math.min(bounds.maxZ, this.z));
 
-    // Keep motorcycle smoothly on Nanded road network without curb jitter or clipping
+    // Keep motorcycle smoothly on Nanded road network without hijacking turns at corners
     if (world && world.roadSegments?.length) {
       const snapped = world.snapToNearestRoad(this.x, this.z);
-      this.x = damp(this.x, snapped.x, snapped.onRoad ? 60 : 22);
-      this.z = damp(this.z, snapped.z, snapped.onRoad ? 60 : 22);
+      this.x = damp(this.x, snapped.x, snapped.onRoad ? 60 : 12);
+      this.z = damp(this.z, snapped.z, snapped.onRoad ? 60 : 12);
 
       if (!snapped.onRoad && snapped.seg) {
-        // Gently align heading along the road tangent in the direction of travel so it curves cleanly off edges
         const seg = snapped.seg;
         const sdx = seg.x2 - seg.x1;
         const sdz = seg.z2 - seg.z1;
@@ -784,12 +783,12 @@ export class ScooterEntity {
         let diff = roadAngle - this.heading;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.heading += diff * (1 - Math.exp(-5.5 * dt));
-        this.angularVel *= Math.exp(-10 * dt);
-        this.leanAngle = damp(this.leanAngle, 0, 12);
-        this.leanGroup.rotation.z = this.leanAngle;
-        this.riderGroup.rotation.z = this.leanAngle;
-        this.speed *= Math.exp(-0.9 * dt);
+        // Only gently guide along the same road (< 55°); never snap onto a 90° cross-street at corners
+        const isSteering = Math.abs(input.steerAxis || 0) > 0.05 || input.left || input.right;
+        if (Math.abs(diff) < 0.96 && (!this.isPlayer || !isSteering)) {
+          this.heading += diff * (1 - Math.exp(-1.5 * dt));
+        }
+        this.speed *= Math.exp(-0.55 * dt);
       }
     }
 

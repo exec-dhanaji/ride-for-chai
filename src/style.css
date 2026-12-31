@@ -315,6 +315,13 @@ html, body {
   top: 14px;
   left: 50%;
   transform: translateX(-50%);
+  z-index: 6;
+}
+
+@media (max-width: 1120px) {
+  .hud-top-center {
+    top: 122px;
+  }
 }
 
 .alert-banner {
@@ -369,10 +376,10 @@ html, body {
 
 .obj-row strong {
   text-align: right;
-  max-width: 185px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 195px;
+  line-height: 1.25;
+  white-space: normal;
+  word-break: break-word;
 }
 
 .hud-bottom-left {

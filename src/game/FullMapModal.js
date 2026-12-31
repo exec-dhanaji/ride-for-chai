@@ -251,6 +251,14 @@ export class FullMapModal {
       this.selectDestination(lm.x, lm.z, lm.name);
       return;
     }
+    const place = (this.world.places || []).find((p) => p.name.toLowerCase() === q) ||
+      (this.world.places || []).find((p) => p.name.toLowerCase().includes(q));
+    if (place) {
+      this.targetCamX = place.x;
+      this.targetCamZ = place.z;
+      this.selectDestination(place.x, place.z, place.name);
+      return;
+    }
     const road = this.world.roads.find((r) => r.name && r.name.toLowerCase().includes(q) && r.points?.length);
     if (road) {
       const mid = road.points[Math.floor(road.points.length / 2)];
@@ -277,8 +285,20 @@ export class FullMapModal {
       }
     }
 
+    let bestPlace = null;
+    for (const place of this.world.places || []) {
+      const d = Math.hypot(place.x - wx, place.z - wz);
+      if (d < bestDist) {
+        bestDist = d;
+        bestPlace = place;
+        bestLm = null;
+      }
+    }
+
     if (bestLm) {
       this.selectDestination(bestLm.x, bestLm.z, bestLm.name);
+    } else if (bestPlace) {
+      this.selectDestination(bestPlace.x, bestPlace.z, bestPlace.name);
     } else {
       const snapped = this.world.snapToNearestRoad(wx, wz);
       const label = snapped.seg?.name || `Nanded (${this.world.getNearestZone(snapped.x, snapped.z)})`;
@@ -491,6 +511,17 @@ export class FullMapModal {
       if (item.maxX < viewMinX || item.minX > viewMaxX || item.maxZ < viewMinZ || item.minZ > viewMaxZ) continue;
 
       const pts = item.road.points;
+      if (item.road.bridge) {
+        ctx.strokeStyle = '#0ea5e9';
+        ctx.lineWidth = Math.max(3, ((item.isPrimary ? 10 : item.isSecondary ? 6 : 3) + 4) * this.zoom);
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const [sx, sy] = this.worldToScreen(pts[i][0], pts[i][1]);
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.stroke();
+      }
       ctx.strokeStyle = item.isPrimary ? '#fbbf24' : item.isSecondary ? '#94a3b8' : '#475569';
       ctx.lineWidth = Math.max(1, (item.isPrimary ? 10 : item.isSecondary ? 6 : 3) * this.zoom);
       ctx.beginPath();
@@ -590,7 +621,28 @@ export class FullMapModal {
       ctx.restore();
     }
 
-    // 5. Landmark Pins & Labels
+    // 5. OpenStreetMap places (all mapped searchable real destinations)
+    if (this.zoom >= 0.12) {
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      for (const place of this.world.places || []) {
+        const [sx, sy] = this.worldToScreen(place.x, place.z);
+        if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+        ctx.fillStyle = place.color || '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(sx, sy, this.zoom >= 0.5 ? 3.5 : 2, 0, Math.PI * 2);
+        ctx.fill();
+        if (this.zoom >= 0.68) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+          const tw = Math.min(220, ctx.measureText(place.name).width + 8);
+          ctx.fillRect(sx - tw / 2, sy - 18, tw, 13);
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillText(place.name, sx, sy - 8, 210);
+        }
+      }
+    }
+
+    // 6. Landmark Pins & Labels
     ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'center';
     for (const lm of this.world.landmarks) {
@@ -623,7 +675,7 @@ export class FullMapModal {
       }
     }
 
-    // 6. Parcel, Drop-off & Destination Pins
+    // 7. Parcel, Drop-off & Destination Pins
     const parcelActive = Boolean(this.parcel && !this.parcel.carrier);
     if (this.parcel && !this.parcel.carrier) {
       const [px, py] = this.worldToScreen(this.parcel.x, this.parcel.z);

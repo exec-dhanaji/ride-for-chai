@@ -449,6 +449,8 @@ async function startMatch() {
   elapsedMatch = 0;
   isPlaying = true;
   lastZone = '';
+  audio.bgmEnabled = document.getElementById('music-select')?.value !== 'off';
+  syncMusicUI(audio.bgmEnabled, false);
   audio.playEvent('intro');
   audio.startMusic();
   showAlert(`PICK UP AT ${parcelLm.name.toUpperCase()} · DELIVER TO ${dropLm.name.toUpperCase()}`);
@@ -597,6 +599,18 @@ function checkParcelAndPickups(now) {
         dropoffMesh.position.set(dropoff.x, 1, dropoff.z);
         updateMissionRoute(true);
         showAlert(`CHECKPOINT! NEXT STOP: ${nextLm.name.toUpperCase()}`);
+      }
+    }
+  }
+
+  // Clear feedback if player reaches the green drop-off ring without holding the parcel
+  if (parcel.carrier !== player && Math.hypot(player.x - dropoff.x, player.z - dropoff.z) < 12) {
+    if (!player._dropWarnAt || now - player._dropWarnAt > 3000) {
+      player._dropWarnAt = now;
+      if (!parcel.carrier) {
+        showAlert(`PICK UP THE CHAI PARCEL FIRST AT ${(parcel.name || 'YELLOW MARKER').toUpperCase()}!`, 2200);
+      } else {
+        showAlert(`${parcel.carrier.config.name.toUpperCase()} HAS THE CHAI! HIT THEM (SPACE) TO STEAL IT!`, 2200);
       }
     }
   }
@@ -1052,6 +1066,14 @@ function populateSearchPlaces() {
     if (lm.category) opt.label = `${lm.name} (${lm.category})`;
     list.appendChild(opt);
   }
+  for (const place of world.places || []) {
+    if (!place.name || seen.has(place.name)) continue;
+    seen.add(place.name);
+    const opt = document.createElement('option');
+    opt.value = place.name;
+    if (place.category) opt.label = `${place.name} (${place.category})`;
+    list.appendChild(opt);
+  }
   for (const r of world.roads) {
     if (!r.name || seen.has(r.name)) continue;
     seen.add(r.name);
@@ -1179,6 +1201,14 @@ function setRouteFromQuery(query) {
     const snapped = world.snapToNearestRoad(lm.x, lm.z);
     found = { x: snapped.x, z: snapped.z, name: lm.name };
   } else {
+    const place = (world.places || []).find((p) => p.name.toLowerCase() === q) ||
+      (world.places || []).find((p) => p.name.toLowerCase().includes(q));
+    if (place) {
+      const snapped = world.snapToNearestRoad(place.x, place.z);
+      found = { x: snapped.x, z: snapped.z, name: place.name };
+    }
+  }
+  if (!found) {
     const road = world.roads.find((r) => r.name && r.name.toLowerCase().includes(q) && r.points?.length);
     if (road) {
       const mid = road.points[Math.floor(road.points.length / 2)];
@@ -1199,6 +1229,30 @@ function openFullMap() {
   const missionColor = player?.hasParcel ? '#06d6a0' : '#ffbe0b';
   fullMapModal.open(player, parcel, dropoff, routeTarget, routePath, missionRoutePath, missionColor);
 }
+
+function syncMusicUI(enabled, applyAudio = true) {
+  if (applyAudio) {
+    if (audio.bgmEnabled !== enabled) audio.toggleMusic();
+  }
+  const sel = document.getElementById('music-select');
+  if (sel) sel.value = enabled ? 'on' : 'off';
+  const btn = document.getElementById('btn-music-toggle');
+  if (btn) {
+    btn.textContent = enabled ? '🎵 Music: ON' : '🔇 Music: OFF';
+    btn.classList.toggle('active', enabled);
+    btn.setAttribute('aria-pressed', String(enabled));
+  }
+}
+
+document.getElementById('music-select')?.addEventListener('change', (e) => {
+  syncMusicUI(e.target.value !== 'off');
+});
+
+document.getElementById('btn-music-toggle')?.addEventListener('click', () => {
+  const next = !audio.bgmEnabled;
+  syncMusicUI(next);
+  showAlert(next ? 'BACKGROUND MUSIC ON' : 'BACKGROUND MUSIC OFF', 1200);
+});
 
 document.getElementById('minimap').addEventListener('click', openFullMap);
 document.getElementById('open-fullmap-btn').addEventListener('click', openFullMap);
@@ -1329,7 +1383,8 @@ window.addEventListener('keydown', (e) => {
     const track = audio.nextTrack();
     showAlert(`MUSIC · TRACK ${track}/2`, 1200);
   } else if (e.code === 'KeyB') {
-    const on = audio.toggleMusic();
+    const on = !audio.bgmEnabled;
+    syncMusicUI(on);
     showAlert(on ? 'BACKGROUND MUSIC ON' : 'BACKGROUND MUSIC OFF', 1200);
   } else if (e.code === 'KeyH') {
     audio.playHorn();

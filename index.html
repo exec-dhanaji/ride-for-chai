@@ -22,6 +22,7 @@
             </svg>
             <span id="view-360-label">360°</span>
           </button>
+          <button id="btn-music-toggle" class="view-360-btn active" type="button" title="Toggle Background Music (B)" aria-pressed="true">🎵 Music: ON</button>
           <button id="btn-recover-bike" class="view-360-btn hidden" type="button" title="Recover Rider & Bike to Road (R)">↻ Recover (R)</button>
         </div>
         <div class="route-search-bar">
@@ -56,6 +57,7 @@
           <span><b>G</b> Full Map</span>
           <span><b>H</b> Horn</span>
           <span><b>M</b> Mute</span>
+          <span><b>B</b> Music</span>
           <span><b>P</b> Menu</span>
         </div>
         <div id="powerup-pill" class="powerup-pill hidden">NO ITEM</div>
@@ -171,6 +173,13 @@
                   <option value="3">3 Rivals</option>
                   <option value="5" selected>5 Rivals</option>
                   <option value="7">7 Rivals</option>
+                </select>
+              </label>
+              <label class="setting-item">
+                <span>Background Music</span>
+                <select id="music-select">
+                  <option value="on" selected>On</option>
+                  <option value="off">Off</option>
                 </select>
               </label>
             </div>

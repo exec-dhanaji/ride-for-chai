@@ -3,10 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>MH 26 Rider — Nanded City 3D</title>
-
-    <script type="module" crossorigin src="/assets/index-1OCGOcyh.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-CG9MiuVa.css">
+    <title>MH 26 Rider — Nanded City 3D</title>
+    <script type="module" crossorigin src="/assets/index-BvAsMLIY.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DrPwVJDr.css">
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
@@ -24,6 +23,7 @@
             </svg>
             <span id="view-360-label">360°</span>
           </button>
+          <button id="btn-music-toggle" class="view-360-btn active" type="button" title="Toggle Background Music (B)" aria-pressed="true">🎵 Music: ON</button>
           <button id="btn-recover-bike" class="view-360-btn hidden" type="button" title="Recover Rider & Bike to Road (R)">↻ Recover (R)</button>
         </div>
         <div class="route-search-bar">
@@ -58,6 +58,7 @@
           <span><b>G</b> Full Map</span>
           <span><b>H</b> Horn</span>
           <span><b>M</b> Mute</span>
+          <span><b>B</b> Music</span>
           <span><b>P</b> Menu</span>
         </div>
         <div id="powerup-pill" class="powerup-pill hidden">NO ITEM</div>
@@ -175,6 +176,13 @@
                   <option value="7">7 Rivals</option>
                 </select>
               </label>
+              <label class="setting-item">
+                <span>Background Music</span>
+                <select id="music-select">
+                  <option value="on" selected>On</option>
+                  <option value="off">Off</option>
+                </select>
+              </label>
             </div>
 
             <div class="customizer-box">
@@ -243,7 +251,6 @@
         </div>
       </div>
     </div>
-
-
+
   </body>
 </html>
