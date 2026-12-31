@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { GAME_CONFIG } from './config/gameConfig.js';
+import { VEHICLES, getVehicleById } from './config/vehiclesConfig.js';
 import { AudioManager } from './game/AudioManager.js';
 import { NandedWorld } from './game/NandedWorld.js';
 import { ScooterEntity } from './game/ScooterEntity.js';
 import { Minimap } from './game/Minimap.js';
 import { FullMapModal } from './game/FullMapModal.js';
+import { MultiplayerClient } from './game/MultiplayerClient.js';
+import { disposeObject3D } from './game/VehicleModels.js';
 
 const audio = new AudioManager();
 const canvas = document.getElementById('game-canvas');
@@ -47,6 +50,14 @@ gameTitleEl.textContent = GAME_CONFIG.title;
 teamCredit.textContent = GAME_CONFIG.teamName;
 
 let selectedRiderIndex = 0;
+let selectedVehicleId = (() => {
+  try {
+    return getVehicleById(localStorage.getItem('mh26_selected_vehicle')).id;
+  } catch {
+    return 'motorcycle';
+  }
+})();
+let previewVehicleId = selectedVehicleId;
 let world = null;
 let player = null;
 let rivals = [];
@@ -86,6 +97,7 @@ let missionRouteTimer = 0;
 let missionRouteTargetKey = '';
 let fullMapModal = null;
 let dayCycleAngle = 0.85;
+const remotePlayers = new Map();
 const raycaster = new THREE.Raycaster();
 const pointerNDC = new THREE.Vector2();
 
@@ -179,11 +191,25 @@ document.getElementById('close-audio-btn').addEventListener('click', () => {
   audioModal.classList.add('hidden');
 });
 
-async function startMatch() {
+async function startMatch(networkOpts = null) {
+  if (mp.isInRoom && !networkOpts && !mp.isHost) {
+    setMpStatus('Waiting for the room host to start the ride...');
+    return;
+  }
   audio.ensureContext();
   menuOverlay.classList.add('hidden');
   gameoverModal.classList.add('hidden');
-  hud.classList.remove('hidden');
+  const loadingOverlay = document.getElementById('loading-overlay');
+  loadingOverlay?.classList.remove('hidden');
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  try {
+    hud.classList.remove('hidden');
+    if (networkOpts?.settings) {
+      if (networkOpts.settings.mode) document.getElementById('mode-select').value = networkOpts.settings.mode;
+      if (networkOpts.settings.spawnId) document.getElementById('spawn-select').value = networkOpts.settings.spawnId;
+      if (networkOpts.settings.timeOfDay) document.getElementById('time-select').value = networkOpts.settings.timeOfDay;
+      if (networkOpts.settings.weather) document.getElementById('weather-select').value = networkOpts.settings.weather;
+    }
 
   // Clear previous scene
   while (scene.children.length > 0) {
@@ -321,7 +347,10 @@ async function startMatch() {
 
   const spawnLm = world.landmarks.find((l) => l.id === spawnId) || world.landmarks[0];
   const spawnRoad = world.snapToNearestRoad(spawnLm.x, spawnLm.z);
-  player = new ScooterEntity(GAME_CONFIG.riders[selectedRiderIndex], true);
+  const chosenVehicle = getVehicleById(selectedVehicleId);
+  player = new ScooterEntity(GAME_CONFIG.riders[selectedRiderIndex], true, chosenVehicle);
+  const vBadge = document.getElementById('vehicle-hud-badge');
+  if (vBadge) vBadge.textContent = `${chosenVehicle.icon} ${chosenVehicle.name}`;
   player.setPosition(spawnRoad.x, spawnRoad.z, 0);
   cameraHeading = 0;
   cameraLookTarget.set(spawnRoad.x, 1.65, spawnRoad.z);
@@ -405,7 +434,10 @@ async function startMatch() {
   };
 
   // Ensure random mode picks reachable & distinct pickup/drop-off landmarks
-  if (gameMode === 'race' || gameMode === 'deathmatch') {
+  if (networkOpts?.parcelLmId && networkOpts?.dropLmId) {
+    parcelLm = findLm(networkOpts.parcelLmId);
+    dropLm = findLm(networkOpts.dropLmId);
+  } else if (gameMode === 'race' || gameMode === 'deathmatch') {
     const reachablePool = pool.filter((lm) => {
       const spot = world.snapToNearestRoad(lm.x, lm.z);
       return !fullMapModal || fullMapModal.computeRoadPath(player.x, player.z, spot.x, spot.z).length >= 2;
@@ -414,6 +446,35 @@ async function startMatch() {
     parcelLm = activePool[Math.floor(Math.random() * activePool.length)];
     const dropCandidates = activePool.filter((l) => l.id !== parcelLm.id);
     dropLm = dropCandidates[Math.floor(Math.random() * dropCandidates.length)] || world.landmarks[0];
+  }
+
+  if (mp.isInRoom && mp.isHost && !networkOpts) {
+    mp.startGame(
+      {
+        mode: gameMode,
+        spawnId,
+        timeOfDay: isNight ? 'night' : 'day',
+        weather: weatherMode,
+      },
+      parcelLm.id,
+      dropLm.id
+    );
+  }
+
+  // Spawn remote friends currently in room
+  remotePlayers.clear();
+  if (mp.isInRoom) {
+    for (const p of mp.players) {
+      if (p.id === mp.playerId) continue;
+      spawnRemoteFriend(p);
+    }
+    const pill = document.getElementById('mp-hud-pill');
+    if (pill) {
+      pill.textContent = `ROOM: ${mp.roomCode} · ${mp.players.length} RIDERS`;
+      pill.classList.remove('hidden');
+    }
+  } else {
+    document.getElementById('mp-hud-pill')?.classList.add('hidden');
   }
 
   const parcelRoad = pickReachableSpot(parcelLm, 12, 12, player.x, player.z);
@@ -454,6 +515,9 @@ async function startMatch() {
   audio.playEvent('intro');
   audio.startMusic();
   showAlert(`PICK UP AT ${parcelLm.name.toUpperCase()} · DELIVER TO ${dropLm.name.toUpperCase()}`);
+  } finally {
+    document.getElementById('loading-overlay')?.classList.add('hidden');
+  }
 }
 
 function triggerHitAction(attacker) {
@@ -485,6 +549,32 @@ function triggerHitAction(attacker) {
         }
       }
       break;
+    }
+  }
+
+  // Also allow hitting online friends in multiplayer
+  if (attacker === player && mp.isInRoom) {
+    for (const [peerId, rp] of remotePlayers.entries()) {
+      const d = Math.hypot(rp.entity.x - attacker.x, rp.entity.z - attacker.z);
+      if (d < 9.5) {
+        const nx = (rp.entity.x - attacker.x) / (d || 1);
+        const nz = (rp.entity.z - attacker.z) / (d || 1);
+        audio.playEvent('hit');
+        mp.sendHitPlayer(peerId, document.getElementById('mp-name')?.value || 'Friend', nx, nz);
+        if (rp.hasParcel) {
+          rp.hasParcel = false;
+          rp.entity.hasParcel = false;
+          parcel.carrier = player;
+          player.hasParcel = true;
+          updateMissionRoute(true);
+          mp.sendParcelEvent('steal', { carrierId: mp.playerId });
+          audio.playEvent('snatch');
+          showAlert(`STOLE CHAI FROM ${rp.name.toUpperCase()}!`);
+        } else {
+          showAlert(`SMACKED ${rp.name.toUpperCase()}!`);
+        }
+        break;
+      }
     }
   }
 }
@@ -563,6 +653,7 @@ function checkParcelAndPickups(now) {
         if (rider === player) {
           audio.playEvent('carry');
           updateMissionRoute(true);
+          mp.sendParcelEvent('pickup', { carrierId: mp.playerId });
           showAlert(`PARCEL COLLECTED! DELIVER TO ${dropoff.name.toUpperCase()}!`);
         } else {
           showAlert(`${rider.config.name.toUpperCase()} GRABBED THE CHAI!`);
@@ -578,8 +669,14 @@ function checkParcelAndPickups(now) {
       const dDrop = Math.hypot(parcel.carrier.x - dropoff.x, parcel.carrier.z - dropoff.z);
       if (dDrop < 11) {
         clearMissionRoute();
-        if (parcel.carrier === player) showAlert(`DELIVERY COMPLETE AT ${dropoff.name.toUpperCase()}!`);
-        endMatch(parcel.carrier === player, `${parcel.carrier.config.name} completed the ride to ${dropoff.name}!`);
+        if (parcel.carrier === player) {
+          const winMsg = `${document.getElementById('mp-name')?.value || player.config.name} completed the ride to ${dropoff.name}!`;
+          mp.sendParcelEvent('win', { carrierId: mp.playerId, reason: winMsg });
+          showAlert(`DELIVERY COMPLETE AT ${dropoff.name.toUpperCase()}!`);
+          endMatch(true, winMsg);
+        } else {
+          endMatch(false, `${parcel.carrier.config.name} completed the ride to ${dropoff.name}!`);
+        }
         return;
       }
     } else if (gameMode === 'heritage_tour' && parcel.carrier === player) {
@@ -643,11 +740,12 @@ function checkParcelAndPickups(now) {
     const pVz = Math.cos(player.heading) * player.speed;
     for (const v of world.traffic) {
       const d = Math.hypot(player.x - v.x, player.z - v.z);
-      if (d > v.radius + 1.85) {
+      const pRad = player.collisionRadius || 0.95;
+      if (d > v.radius + pRad + 0.9) {
         v._inBumpContact = false;
       }
       if (v._inBumpContact || now < (v._bumpCooldownUntil || 0)) continue;
-      if (d < v.radius + 0.95) {
+      if (d < v.radius + pRad) {
         const vVx = Math.sin(v.heading || 0) * (v.speed || 0);
         const vVz = Math.cos(v.heading || 0) * (v.speed || 0);
         const relVx = pVx - vVx;
@@ -661,7 +759,7 @@ function checkParcelAndPickups(now) {
         const isHeavy = v.kind === 'bus' || v.kind === 'truck';
 
         v._inBumpContact = true;
-        const hardImpact = impactSpeed > 10.5 || (isHeavy && relSpeed > 8 && Math.abs(player.speed) > 9);
+        const hardImpact = impactSpeed > 10.5 * Math.sqrt(player.mass || 1) || (isHeavy && relSpeed > 8 && Math.abs(player.speed) > 9);
         if (hardImpact) {
           v.crashStopTimer = 2.4;
           v._bumpCooldownUntil = now + 3000;
@@ -675,7 +773,7 @@ function checkParcelAndPickups(now) {
           v._bumpCooldownUntil = now + 1600;
           player.speed *= 0.72;
           player.bumpSuspension(-0.55);
-          const pushDist = isHeavy ? 1.85 : 1.05;
+          const pushDist = (isHeavy ? 1.85 : 1.05) + Math.max(0, (player.collisionRadius || 0.9) - 0.9);
           const sep = world.snapToNearestRoad(player.x + nx * pushDist, player.z + nz * pushDist);
           player.x = sep.x;
           player.z = sep.z;
@@ -694,11 +792,12 @@ function checkParcelAndPickups(now) {
       const nearbyObs = world.getNearbyObstacles ? world.getNearbyObstacles(player.x, player.z) : world.obstacles;
       for (const ob of nearbyObs) {
         let hit = false;
+        const pRad = player.collisionRadius || 0.85;
         if (ob.kind === 'building') {
-          hit = Math.abs(player.x - ob.x) < ob.halfW + 0.85 && Math.abs(player.z - ob.z) < ob.halfD + 0.85;
+          hit = Math.abs(player.x - ob.x) < ob.halfW + pRad && Math.abs(player.z - ob.z) < ob.halfD + pRad;
         } else {
           const d = Math.hypot(player.x - ob.x, player.z - ob.z);
-          hit = d < ob.radius + 0.85;
+          hit = d < ob.radius + pRad;
         }
         if (hit) {
           const side = (player.x - ob.x) * Math.cos(player.heading) - (player.z - ob.z) * Math.sin(player.heading);
@@ -879,8 +978,10 @@ function updateCamera(dt) {
   while (hDiff < -Math.PI) hDiff += Math.PI * 2;
   cameraHeading += hDiff * (1 - Math.exp(-7.5 * dt));
 
-  const dist = (cameraMode === 0 ? 8.8 + speedRatio * 1.6 : -9.5) * cameraZoom;
-  const height = (cameraMode === 0 ? 4.2 + speedRatio * 0.4 : 4.8) * cameraZoom;
+  const baseDist = player.vehicleSpec?.camDist ?? 8.8;
+  const baseHeight = player.vehicleSpec?.camHeight ?? 4.2;
+  const dist = (cameraMode === 0 ? baseDist + speedRatio * 1.6 : -(baseDist + 0.7)) * cameraZoom;
+  const height = (cameraMode === 0 ? baseHeight + speedRatio * 0.4 : baseHeight + 0.6) * cameraZoom;
   const cx = player.x - Math.sin(cameraHeading) * dist;
   const cz = player.z - Math.cos(cameraHeading) * dist;
   const posAlpha = 1 - Math.exp(-10 * dt);
@@ -1048,9 +1149,17 @@ function animate(now) {
     if (routeBeacon) routeBeacon.rotation.z += dt * 1.8;
   }
 
+  updateRemoteFriends(dt);
+  mp.sendState(now, player);
   updateMissionRoute(false, dt);
   const missionColor = player.hasParcel ? '#06d6a0' : '#ffbe0b';
-  minimap.render(player, rivals, world, parcel, dropoff, routeTarget, routePath, missionRoutePath, missionColor);
+  const radarRivals = [...rivals, ...[...remotePlayers.values()].map((rp) => ({
+    x: rp.entity.x,
+    z: rp.entity.z,
+    hasParcel: rp.hasParcel,
+    isRemote: true,
+  }))];
+  minimap.render(player, radarRivals, world, parcel, dropoff, routeTarget, routePath, missionRoutePath, missionColor);
   renderer.render(scene, camera);
 }
 
@@ -1258,9 +1367,24 @@ document.getElementById('btn-music-toggle')?.addEventListener('click', () => {
 document.getElementById('minimap').addEventListener('click', openFullMap);
 document.getElementById('open-fullmap-btn').addEventListener('click', openFullMap);
 
+function debounce(fn, delayMs = 180) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), delayMs);
+  };
+}
+
 document.getElementById('route-go-btn').addEventListener('click', () => {
   setRouteFromQuery(document.getElementById('route-search-input').value);
 });
+document.getElementById('route-search-input').addEventListener('input', debounce((e) => {
+  const q = e.target.value.trim().toLowerCase();
+  if (!q || !world) return;
+  const hasMatch = world.landmarks.some((l) => l.name.toLowerCase().includes(q) || l.category?.toLowerCase().includes(q)) ||
+    world.roads.some((r) => r.name && r.name.toLowerCase().includes(q));
+  e.target.title = hasMatch ? '' : `No Nanded place matching "${e.target.value.trim()}"`;
+}, 180));
 document.getElementById('route-search-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     setRouteFromQuery(e.target.value);
@@ -1389,6 +1513,7 @@ window.addEventListener('keydown', (e) => {
     showAlert(on ? 'BACKGROUND MUSIC ON' : 'BACKGROUND MUSIC OFF', 1200);
   } else if (e.code === 'KeyH') {
     audio.playHorn();
+    mp.sendHorn();
   } else if (e.code === 'KeyR') {
     recoverPlayerToRoad();
   } else if (e.code === 'KeyP' || e.code === 'Escape') {
@@ -1431,13 +1556,418 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-document.getElementById('start-btn').addEventListener('click', startMatch);
-document.getElementById('play-again-btn').addEventListener('click', startMatch);
+document.getElementById('start-btn').addEventListener('click', () => startMatch());
+document.getElementById('play-again-btn').addEventListener('click', () => startMatch());
 document.getElementById('back-menu-btn').addEventListener('click', () => {
   gameoverModal.classList.add('hidden');
   hud.classList.add('hidden');
   menuOverlay.classList.remove('hidden');
 });
 
+function setMpStatus(msg) {
+  const el = document.getElementById('mp-status');
+  if (el) el.textContent = msg;
+}
+
+function createNameplateSprite(text) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+  ctx.fillRect(16, 12, 224, 40);
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(16, 12, 224, 40);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 22px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text.slice(0, 16), 128, 33);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(3.2, 0.8, 1);
+  sprite.position.set(0, 2.95, 0);
+  return sprite;
+}
+
+function spawnRemoteFriend(peer) {
+  if (remotePlayers.has(peer.id) || !world) return;
+  const baseCfg = GAME_CONFIG.riders[peer.riderIndex % GAME_CONFIG.riders.length] || GAME_CONFIG.riders[0];
+  const cfg = { ...baseCfg, name: peer.name || baseCfg.name };
+  const entity = new ScooterEntity(cfg, false, getVehicleById(peer.vehicleId));
+  const startX = player ? player.x + 4 : 0;
+  const startZ = player ? player.z + 4 : 0;
+  entity.setPosition(startX, startZ, 0);
+  entity.group.add(createNameplateSprite(cfg.name));
+  scene.add(entity.group);
+  remotePlayers.set(peer.id, {
+    id: peer.id,
+    name: cfg.name,
+    vehicleId: peer.vehicleId || 'motorcycle',
+    entity,
+    targetX: startX,
+    targetZ: startZ,
+    targetHeading: 0,
+    targetLean: 0,
+    targetSteer: 0,
+    hasParcel: false,
+    holdTime: 0,
+  });
+}
+
+function updateRemoteFriends(dt) {
+  const alpha = 1 - Math.exp(-14 * dt);
+  for (const rp of remotePlayers.values()) {
+    const e = rp.entity;
+    e.x += (rp.targetX - e.x) * alpha;
+    e.z += (rp.targetZ - e.z) * alpha;
+    let diff = rp.targetHeading - e.heading;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    e.heading += diff * alpha;
+    e.leanAngle += (rp.targetLean - e.leanAngle) * alpha;
+    e.steerAngle += (rp.targetSteer - e.steerAngle) * alpha;
+    e.hasParcel = rp.hasParcel;
+    e.parcelBadge.visible = rp.hasParcel;
+    e.group.position.set(e.x, world?.roadTopY ?? 0.08, e.z);
+    e.group.rotation.y = e.heading;
+    e.leanGroup.rotation.z = e.leanAngle;
+    e.riderGroup.rotation.z = e.leanAngle;
+    if (e.frontForkGroup) e.frontForkGroup.rotation.y = e.steerAngle;
+  }
+}
+
+const mp = new MultiplayerClient({
+  onRoomChange(client, info) {
+    const roomBox = document.getElementById('mp-room-box');
+    const codeText = document.getElementById('mp-room-code-text');
+    const roster = document.getElementById('mp-roster');
+    const startBtn = document.getElementById('start-btn');
+    if (client.isInRoom) {
+      roomBox?.classList.remove('hidden');
+      if (codeText) codeText.textContent = client.roomCode;
+      if (roster) {
+        roster.innerHTML = client.players
+          .map((p) => `<span class="mp-chip">${p.isHost ? '👑 ' : ''}${p.name}</span>`)
+          .join('');
+      }
+      if (startBtn) {
+        startBtn.textContent = client.isHost ? 'START ONLINE RIDE' : 'WAITING FOR HOST...';
+        startBtn.disabled = !client.isHost;
+      }
+      setMpStatus(client.isHost ? `Room ${client.roomCode} ready! Share invite link with friends.` : `Joined room ${client.roomCode}. Waiting for host to start.`);
+      if (info?.joinedName) showAlert(`${info.joinedName.toUpperCase()} JOINED THE ROOM!`, 1500);
+      // Sync any new peer during active match
+      if (isPlaying) {
+        for (const p of client.players) {
+          if (p.id !== client.playerId && !remotePlayers.has(p.id)) spawnRemoteFriend(p);
+        }
+        if (info?.leftId && remotePlayers.has(info.leftId)) {
+          scene.remove(remotePlayers.get(info.leftId).entity.group);
+          remotePlayers.delete(info.leftId);
+        }
+        const pill = document.getElementById('mp-hud-pill');
+        if (pill) pill.textContent = `ROOM: ${client.roomCode} · ${client.players.length} RIDERS`;
+      }
+    } else {
+      roomBox?.classList.add('hidden');
+      if (startBtn) {
+        startBtn.textContent = 'START RIDE IN NANDED';
+        startBtn.disabled = false;
+      }
+      setMpStatus('Play solo or create/join a room to race friends live.');
+    }
+  },
+  onError(err) {
+    setMpStatus(err);
+    showAlert(err.toUpperCase(), 2400);
+  },
+  onGameStart(msg) {
+    startMatch(msg);
+  },
+  onPeerState(msg) {
+    let rp = remotePlayers.get(msg.id);
+    if (rp && msg.vehicleId && rp.vehicleId !== msg.vehicleId) {
+      scene.remove(rp.entity.group);
+      remotePlayers.delete(msg.id);
+      rp = null;
+    }
+    if (!rp && isPlaying) {
+      const peer = mp.players.find((p) => p.id === msg.id) || { id: msg.id, name: 'Friend', riderIndex: 0, vehicleId: msg.vehicleId };
+      if (msg.vehicleId) peer.vehicleId = msg.vehicleId;
+      spawnRemoteFriend(peer);
+      rp = remotePlayers.get(msg.id);
+    }
+    if (!rp) return;
+    rp.targetX = msg.x;
+    rp.targetZ = msg.z;
+    rp.targetHeading = msg.heading;
+    rp.targetLean = msg.leanAngle || 0;
+    rp.targetSteer = msg.steerAngle || 0;
+    rp.hasParcel = Boolean(msg.hasParcel);
+    rp.holdTime = msg.holdTime || 0;
+    if (rp.hasParcel && parcel && parcel.carrier !== rp.entity) {
+      parcel.carrier = rp.entity;
+      if (parcel.mesh) parcel.mesh.visible = false;
+      if (player) player.hasParcel = false;
+    }
+  },
+  onParcelEvent(msg) {
+    if (!isPlaying || !parcel) return;
+    if (msg.event === 'pickup' || msg.event === 'steal') {
+      const rp = remotePlayers.get(msg.carrierId);
+      if (rp) {
+        parcel.carrier = rp.entity;
+        rp.hasParcel = true;
+        if (parcel.mesh) parcel.mesh.visible = false;
+        if (player) player.hasParcel = false;
+        updateMissionRoute(true);
+        showAlert(`${rp.name.toUpperCase()} ${msg.event === 'steal' ? 'STOLE' : 'GRABBED'} THE CHAI!`, 1800);
+      }
+    } else if (msg.event === 'win') {
+      clearMissionRoute();
+      endMatch(false, msg.reason || 'A friend completed the Chai delivery first!');
+    }
+  },
+  onHitReceived(msg) {
+    if (!isPlaying || !player) return;
+    audio.playEvent('fallen');
+    player.stunTimer = 1.6;
+    if (player.hasParcel) {
+      player.hasParcel = false;
+      const rp = remotePlayers.get(msg.fromId);
+      if (rp) parcel.carrier = rp.entity;
+      updateMissionRoute(true);
+    }
+    showAlert(`KNOCKED BY ${String(msg.fromName || 'FRIEND').toUpperCase()}!`, 1800);
+  },
+  onPeerHorn() {
+    if (isPlaying) audio.playHorn();
+  },
+});
+
+function initMultiplayerUI() {
+  const nameEl = document.getElementById('mp-name');
+  const codeEl = document.getElementById('mp-code-input');
+  const createBtn = document.getElementById('mp-create-btn');
+  const joinBtn = document.getElementById('mp-join-btn');
+  const copyBtn = document.getElementById('mp-copy-btn');
+  const leaveBtn = document.getElementById('mp-leave-btn');
+
+  createBtn?.addEventListener('click', async () => {
+    try {
+      setMpStatus('Connecting to multiplayer server...');
+      await mp.createRoom(nameEl?.value || 'MH26 Rider', selectedRiderIndex, selectedVehicleId);
+    } catch (e) {
+      setMpStatus(e.message);
+    }
+  });
+
+  joinBtn?.addEventListener('click', async () => {
+    const code = codeEl?.value?.trim();
+    if (!code) {
+      setMpStatus('Enter a 4-letter room code first.');
+      return;
+    }
+    try {
+      setMpStatus(`Joining room ${code.toUpperCase()}...`);
+      await mp.joinRoom(code, nameEl?.value || 'MH26 Friend', selectedRiderIndex, selectedVehicleId);
+    } catch (e) {
+      setMpStatus(e.message);
+    }
+  });
+
+  copyBtn?.addEventListener('click', async () => {
+    if (!mp.roomCode) return;
+    const url = `${location.origin}${location.pathname}?room=${mp.roomCode}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setMpStatus(`Invite link copied! (${url})`);
+    } catch {
+      setMpStatus(`Share Room Code: ${mp.roomCode}`);
+    }
+  });
+
+  leaveBtn?.addEventListener('click', () => mp.leaveRoom());
+
+  const urlRoom = new URLSearchParams(location.search).get('room');
+  if (urlRoom && codeEl) {
+    codeEl.value = urlRoom.toUpperCase();
+    setMpStatus(`Invite detected for room ${urlRoom.toUpperCase()} — click Join Room!`);
+  }
+}
+
+function initVehicleSelectorUI() {
+  const modal = document.getElementById('vehicle-modal');
+  const grid = document.getElementById('vehicle-grid');
+  const previewCanvas = document.getElementById('vehicle-preview-canvas');
+  const selLabel = document.getElementById('selected-vehicle-label');
+  if (!modal || !grid || !previewCanvas) return;
+
+  let pRenderer = null;
+  let pScene = null;
+  let pCam = null;
+  let pGroup = null;
+  let pRaf = null;
+
+  const ensurePreview = () => {
+    if (pRenderer) return;
+    pRenderer = new THREE.WebGLRenderer({ canvas: previewCanvas, antialias: true, alpha: true });
+    pRenderer.setSize(320, 200, false);
+    pScene = new THREE.Scene();
+    pCam = new THREE.PerspectiveCamera(42, 320 / 200, 0.2, 50);
+    pCam.position.set(3.8, 2.2, 4.4);
+    pCam.lookAt(0, 0.85, 0);
+    pScene.add(new THREE.HemisphereLight(0xffffff, 0x475569, 1.15));
+    const dir = new THREE.DirectionalLight(0xfff7ed, 1.4);
+    dir.position.set(5, 8, 6);
+    pScene.add(dir);
+  };
+
+  const renderPreviewModel = (vSpec) => {
+    ensurePreview();
+    if (pGroup) {
+      pScene.remove(pGroup);
+      disposeObject3D(pGroup);
+    }
+    const dummy = new ScooterEntity(GAME_CONFIG.riders[selectedRiderIndex], true, vSpec);
+    pGroup = dummy.group;
+    pScene.add(pGroup);
+
+    document.getElementById('vp-name').textContent = `${vSpec.icon} ${vSpec.name}`;
+    document.getElementById('vp-cat').textContent = vSpec.category;
+    document.getElementById('vp-desc').textContent = vSpec.description;
+    const pct = (val, max) => Math.max(12, Math.min(100, Math.round((val / max) * 100)));
+    document.getElementById('vp-stats').innerHTML = `
+      <div class="vp-stat-row"><span>Speed</span><div class="vp-bar-bg"><div class="vp-bar-fill" style="width:${pct(vSpec.maxSpeed, 66)}%"></div></div></div>
+      <div class="vp-stat-row"><span>Accel</span><div class="vp-bar-bg"><div class="vp-bar-fill" style="width:${pct(vSpec.accel, 30)}%"></div></div></div>
+      <div class="vp-stat-row"><span>Handling</span><div class="vp-bar-bg"><div class="vp-bar-fill" style="width:${pct(vSpec.turnRate, 2.6)}%"></div></div></div>
+      <div class="vp-stat-row"><span>Off-Road</span><div class="vp-bar-bg"><div class="vp-bar-fill" style="width:${pct(vSpec.offroadGrip, 1.0)}%"></div></div></div>
+    `;
+  };
+
+  const renderVehicleCards = () => {
+    grid.innerHTML = '';
+    for (const v of VEHICLES) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `vehicle-card ${v.id === previewVehicleId ? 'selected' : ''}`;
+      card.innerHTML = `
+        <div class="vehicle-card-title">${v.icon} ${v.name}</div>
+        <div class="vehicle-card-cat">${v.category} · ${Math.round(v.maxSpeed * 2.2)} km/h</div>
+      `;
+      card.addEventListener('click', () => {
+        previewVehicleId = v.id;
+        renderVehicleCards();
+        renderPreviewModel(v);
+      });
+      grid.appendChild(card);
+    }
+  };
+
+  const tickPreview = () => {
+    if (modal.classList.contains('hidden')) {
+      pRaf = null;
+      return;
+    }
+    if (pGroup) {
+      if (!previewDragging) previewYaw += 0.012;
+      pGroup.rotation.y = previewYaw;
+    }
+    pRenderer?.render(pScene, pCam);
+    pRaf = requestAnimationFrame(tickPreview);
+  };
+
+  let previewYaw = 0.5;
+  let previewDragging = false;
+  let previewLastX = 0;
+  previewCanvas.style.touchAction = 'none';
+  previewCanvas.style.cursor = 'grab';
+  previewCanvas.addEventListener('pointerdown', (e) => {
+    previewDragging = true;
+    previewLastX = e.clientX;
+    previewCanvas.style.cursor = 'grabbing';
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!previewDragging) return;
+    previewYaw += (e.clientX - previewLastX) * 0.012;
+    previewLastX = e.clientX;
+  });
+  window.addEventListener('pointerup', () => {
+    previewDragging = false;
+    previewCanvas.style.cursor = 'grab';
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (modal.classList.contains('hidden')) return;
+    const idx = VEHICLES.findIndex((v) => v.id === previewVehicleId);
+    if (e.code === 'ArrowRight' || e.code === 'ArrowDown') {
+      e.preventDefault();
+      const next = VEHICLES[(idx + 1) % VEHICLES.length];
+      previewVehicleId = next.id;
+      renderVehicleCards();
+      renderPreviewModel(next);
+    } else if (e.code === 'ArrowLeft' || e.code === 'ArrowUp') {
+      e.preventDefault();
+      const next = VEHICLES[(idx - 1 + VEHICLES.length) % VEHICLES.length];
+      previewVehicleId = next.id;
+      renderVehicleCards();
+      renderPreviewModel(next);
+    } else if (e.code === 'Enter') {
+      e.preventDefault();
+      document.getElementById('vehicle-confirm-btn')?.click();
+    } else if (e.code === 'Escape') {
+      e.preventDefault();
+      closeModal();
+    }
+  });
+
+  const openModal = () => {
+    previewVehicleId = selectedVehicleId;
+    modal.classList.remove('hidden');
+    renderVehicleCards();
+    renderPreviewModel(getVehicleById(previewVehicleId));
+    if (!pRaf) pRaf = requestAnimationFrame(tickPreview);
+  };
+
+  const closeModal = () => {
+    modal.classList.add('hidden');
+  };
+
+  document.getElementById('open-vehicles-btn')?.addEventListener('click', openModal);
+  document.getElementById('gameover-vehicle-btn')?.addEventListener('click', () => {
+    gameoverModal.classList.add('hidden');
+    hud.classList.add('hidden');
+    menuOverlay.classList.remove('hidden');
+    openModal();
+  });
+  document.getElementById('vp-angle-front')?.addEventListener('click', () => { previewYaw = 0.25; });
+  document.getElementById('vp-angle-side')?.addEventListener('click', () => { previewYaw = Math.PI * 0.5; });
+  document.getElementById('vp-angle-rear')?.addEventListener('click', () => { previewYaw = Math.PI - 0.25; });
+
+  document.getElementById('vehicle-back-btn')?.addEventListener('click', closeModal);
+  document.getElementById('vehicle-cancel-btn')?.addEventListener('click', closeModal);
+  const confirmSelection = () => {
+    selectedVehicleId = previewVehicleId;
+    try { localStorage.setItem('mh26_selected_vehicle', selectedVehicleId); } catch {}
+    const v = getVehicleById(selectedVehicleId);
+    if (selLabel) selLabel.textContent = `${v.icon} ${v.name}`;
+    closeModal();
+  };
+  document.getElementById('vehicle-confirm-btn')?.addEventListener('click', confirmSelection);
+  document.getElementById('vehicle-start-btn')?.addEventListener('click', () => {
+    confirmSelection();
+    startMatch();
+  });
+
+  const initialV = getVehicleById(selectedVehicleId);
+  if (selLabel) selLabel.textContent = `${initialV.icon} ${initialV.name}`;
+}
+
 renderRiderCards();
+initVehicleSelectorUI();
+initMultiplayerUI();
 requestAnimationFrame(animate);

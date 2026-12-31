@@ -3,14 +3,21 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "fetch-map": "node scripts/fetch-nanded-osm.mjs"
+    "server": "node server/multiplayer.mjs",
+    "start": "node server/multiplayer.mjs",
+    "fetch-map": "node scripts/fetch-nanded-osm.mjs",
+    "test": "node scripts/verify-map.mjs"
   },
   "dependencies": {
-    "three": "^0.172.0"
+    "three": "^0.172.0",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "vite": "^6.0.0"

@@ -187,14 +187,19 @@ export class Minimap {
       ctx.fill();
     }
 
-    // Rivals (red dots)
-    ctx.fillStyle = '#ff006e';
+    // Rivals (red dots) & Online Friends (cyan dots)
     for (const r of rivals) {
       const rx = cx + (r.x - player.x) * this.scale;
       const ry = cy + (r.z - player.z) * this.scale;
+      ctx.fillStyle = r.isRemote ? '#38bdf8' : (r.hasParcel ? '#ffd166' : '#ff006e');
       ctx.beginPath();
-      ctx.arc(rx, ry, 4, 0, Math.PI * 2);
+      ctx.arc(rx, ry, r.isRemote ? 5.2 : 4, 0, Math.PI * 2);
       ctx.fill();
+      if (r.isRemote) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
     }
 
     // North compass indicator at top of minimap

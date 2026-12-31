@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { VEHICLES } from '../config/vehiclesConfig.js';
+import { buildScooterBody, buildFourOrThreeWheelerBody, attachOptionalVehicleGLB, disposeObject3D } from './VehicleModels.js';
 
 const gltfLoader = new GLTFLoader();
 const textureLoader = new THREE.TextureLoader();
@@ -29,9 +31,10 @@ function createPlateTexture(text = 'MH 26\nCH 0143') {
 }
 
 export class ScooterEntity {
-  constructor(riderConfig, isPlayer = false) {
+  constructor(riderConfig, isPlayer = false, vehicleSpec = VEHICLES[0]) {
     this.config = riderConfig;
     this.isPlayer = isPlayer;
+    this.vehicleSpec = vehicleSpec || VEHICLES[0];
 
     this.group = new THREE.Group();
     this.leanGroup = new THREE.Group();
@@ -53,7 +56,17 @@ export class ScooterEntity {
     this.z = 0;
     this.heading = 0;
     this.speed = 0;
-    this.maxSpeed = 52; // ~115 km/h realistic-feeling arcade top speed
+    this.maxSpeed = this.vehicleSpec.maxSpeed ?? 52;
+    this.accelRate = this.vehicleSpec.accel ?? 26;
+    this.brakeRate = this.vehicleSpec.brake ?? 48;
+    this.turnRate = this.vehicleSpec.turnRate ?? 1.95;
+    this.driftTurn = this.vehicleSpec.driftTurn ?? 2.65;
+    this.leanScale = this.vehicleSpec.leanScale ?? 1.0;
+    this.grip = this.vehicleSpec.grip ?? 1.0;
+    this.mass = this.vehicleSpec.mass ?? 1.0;
+    this.offroadGrip = this.vehicleSpec.offroadGrip ?? 0.72;
+    this.collisionRadius = this.vehicleSpec.collisionRadius ?? 0.9;
+    this.wheelRadius = this.vehicleSpec.wheelRadius ?? 0.36;
     this.angularVel = 0;
     this.leanAngle = 0;
     this.steerAngle = 0;
@@ -79,11 +92,158 @@ export class ScooterEntity {
 
     this.frontWheel = null;
     this.rearWheel = null;
+    this.allWheels = [];
+    this.steerWheelPivots = [];
     this.parcelBadge = null;
     this.shieldMesh = null;
 
-    this.buildMotorcycleMesh();
-    this.applyCustomHead();
+    this.buildVehicleBySpec();
+    attachOptionalVehicleGLB(this, this.vehicleSpec);
+    this.group.traverse((o) => {
+      if (o.isMesh && !o.material?.transparent) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
+    if (this.vehicleSpec.hasRider) {
+      this.applyCustomHead();
+    }
+  }
+
+  dispose() {
+    disposeObject3D(this.group);
+  }
+
+  buildVehicleBySpec() {
+    const id = this.vehicleSpec.id;
+    const color = this.isPlayer ? this.vehicleSpec.defaultColor : (this.config.color || this.vehicleSpec.defaultColor);
+    if (id === 'motorcycle') {
+      this.buildMotorcycleMesh();
+      if (this.frontWheel) this.allWheels.push(this.frontWheel);
+      if (this.rearWheel) this.allWheels.push(this.rearWheel);
+    } else if (id === 'scooter') {
+      const built = buildScooterBody(this.chassisGroup, this.frontForkGroup, this.vehicleSpec, color);
+      this.allWheels = built.wheels;
+      this.steerWheelPivots = built.steerWheels;
+      this.buildRiderAndBadges(true);
+    } else {
+      const built = buildFourOrThreeWheelerBody(this.chassisGroup, this.vehicleSpec, color);
+      this.allWheels = built.wheels;
+      this.steerWheelPivots = built.steerWheels;
+      this.buildRiderAndBadges(false);
+    }
+  }
+
+  buildRiderAndBadges(includeRider) {
+    if (includeRider) {
+      // Reuse motorcycle rider builder by calling buildMotorcycleMesh's rider section?
+      // Simpler: build the articulated rider directly on this.riderGroup
+      this.buildArticulatedRider();
+    }
+    this.parcelBadge = new THREE.Mesh(
+      new THREE.SphereGeometry(0.38, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffbe0b })
+    );
+    this.parcelBadge.position.set(0, includeRider ? 2.55 : 2.65, -0.05);
+    this.parcelBadge.visible = false;
+    this.chassisGroup.add(this.parcelBadge);
+
+    this.shieldMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(includeRider ? 1.55 : 2.3, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0x06d6a0, wireframe: true, transparent: true, opacity: 0.4 })
+    );
+    this.shieldMesh.position.y = 1.25;
+    this.shieldMesh.visible = false;
+    this.chassisGroup.add(this.shieldMesh);
+  }
+
+  buildArticulatedRider() {
+    const jacketMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(this.config.accent || '#fb5607'), roughness: 0.72 });
+    const jeansMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+    const helmetMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(this.config.color || '#ffbe0b'), roughness: 0.2, metalness: 0.3 });
+    const visorMat = new THREE.MeshStandardMaterial({ color: 0x0b0f17, roughness: 0.1, metalness: 0.85 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xd9a077, roughness: 0.75 });
+    const gloveMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.8 });
+    const shoeMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85 });
+
+    const hipsGroup = new THREE.Group();
+    hipsGroup.position.set(0, 0.86, -0.26);
+    this.riderGroup.add(hipsGroup);
+
+    const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.24), jeansMat);
+    hipsGroup.add(pelvis);
+
+    const torsoPivot = new THREE.Group();
+    torsoPivot.position.set(0, 0.08, 0);
+    hipsGroup.add(torsoPivot);
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.48, 0.24), jacketMat);
+    torso.position.set(0, 0.24, 0.02);
+    torsoPivot.add(torso);
+
+    const backpack = new THREE.Mesh(
+      new THREE.BoxGeometry(0.3, 0.36, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0xffbe0b, roughness: 0.65 })
+    );
+    backpack.position.set(0, 0.24, -0.17);
+    torsoPivot.add(backpack);
+
+    this.headSlot.position.set(0, 0.62, 0.04);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.1, 8), skinMat);
+    neck.position.set(0, 0.52, 0.04);
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 14), helmetMat);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.12), visorMat);
+    visor.position.set(0, 0.02, 0.15);
+    this.headSlot.add(helmet, visor);
+    torsoPivot.add(neck, this.headSlot);
+
+    const makeArm = (side) => {
+      const sh = new THREE.Group();
+      sh.position.set(side * 0.23, 0.44, 0.02);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.26, 8), jacketMat);
+      upper.position.set(0, -0.13, 0);
+      const elbow = new THREE.Group();
+      elbow.position.set(0, -0.26, 0);
+      const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.038, 0.24, 8), jacketMat);
+      fore.position.set(0, -0.12, 0);
+      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), gloveMat);
+      glove.position.set(0, -0.24, 0);
+      elbow.add(fore, glove);
+      sh.add(upper, elbow);
+      torsoPivot.add(sh);
+      return { sh, elbow };
+    };
+    const leftArm = makeArm(-1);
+    const rightArm = makeArm(1);
+    leftArm.sh.rotation.set(-0.95, 0, -0.12);
+    leftArm.elbow.rotation.set(-0.55, 0, 0);
+    rightArm.sh.rotation.set(-0.95, 0, 0.12);
+    rightArm.elbow.rotation.set(-0.55, 0, 0);
+
+    const makeLeg = (side) => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.12, -0.02, 0.08);
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.056, 0.34, 8), jeansMat);
+      thigh.position.set(0, -0.16, 0);
+      const knee = new THREE.Group();
+      knee.position.set(0, -0.32, 0);
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.042, 0.34, 8), jeansMat);
+      shin.position.set(0, -0.16, 0);
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.22), shoeMat);
+      shoe.position.set(0, -0.35, 0.05);
+      knee.add(shin, shoe);
+      hip.add(thigh, knee);
+      hipsGroup.add(hip);
+      return { hip, knee };
+    };
+    const leftLeg = makeLeg(-1);
+    const rightLeg = makeLeg(1);
+    leftLeg.hip.rotation.set(-1.15, 0, -0.08);
+    leftLeg.knee.rotation.set(1.25, 0, 0);
+    rightLeg.hip.rotation.set(-1.15, 0, 0.08);
+    rightLeg.knee.rotation.set(1.25, 0, 0);
+
+    this.riderParts = { hipsGroup, torsoPivot, leftArm, rightArm, leftLeg, rightLeg };
   }
 
   createWheelMesh(radius = 0.36, width = 0.14) {
@@ -542,6 +702,41 @@ export class ScooterEntity {
       }
 
       const s = this.crashSide;
+      if (!this.vehicleSpec.hasRider) {
+        // 3/4-wheeler crash: skid/spin with realistic body tilt, settle, then recover to road
+        if (this.crashState === 'falling') {
+          const maxTilt = this.vehicleSpec.id === 'auto_rickshaw' ? 0.28 : 0.14;
+          this.leanGroup.rotation.z = damp(this.leanGroup.rotation.z, s * maxTilt, 10);
+          this.heading += s * 0.9 * (1 - Math.min(1, this.crashTimer / 0.85)) * dt;
+          if (this.crashTimer >= 0.85) {
+            this.crashState = 'settled';
+            this.crashTimer = 0;
+          }
+        } else {
+          this.leanGroup.rotation.z = damp(this.leanGroup.rotation.z, 0, 8);
+          if (this.crashTimer >= 0.65) {
+            if (world && world.snapToNearestRoad) {
+              const snapped = world.snapToNearestRoad(this.x, this.z);
+              let safeHeading = this.heading;
+              if (snapped.seg) {
+                const sdx = snapped.seg.x2 - snapped.seg.x1;
+                const sdz = snapped.seg.z2 - snapped.seg.z1;
+                const fwdDot = Math.sin(this.heading) * sdx + Math.cos(this.heading) * sdz;
+                safeHeading = Math.atan2(fwdDot >= 0 ? sdx : -sdx, fwdDot >= 0 ? sdz : -sdz);
+              }
+              this.resetRecovery(snapped.roadX ?? snapped.x, snapped.roadZ ?? snapped.z, safeHeading);
+            } else {
+              this.resetRecovery(this.x, this.z, this.heading);
+            }
+          }
+        }
+        const roadY = world?.roadTopY ?? 0.08;
+        this.group.position.set(this.x, roadY, this.z);
+        this.group.rotation.y = this.heading;
+        this.parcelBadge.visible = this.hasParcel;
+        return;
+      }
+
       if (this.crashState === 'falling') {
         const p = Math.min(1, this.crashTimer / 0.85);
         const ease = 1 - Math.pow(1 - p, 2);
@@ -671,7 +866,7 @@ export class ScooterEntity {
         : input.inRespectZone
           ? this.maxSpeed * 0.4
           : this.maxSpeed;
-      const accel = this.boostTimer > 0 ? 44 : 26;
+      const accel = this.boostTimer > 0 ? this.accelRate * 1.65 : this.accelRate;
 
       // Support both digital (left/right) and proportional (-1..1 steerAxis) input
       const turnInput = typeof input.steerAxis === 'number'
@@ -679,10 +874,10 @@ export class ScooterEntity {
         : (input.left ? 1 : 0) - (input.right ? 1 : 0);
 
       const steerSens = input.steerSensitivity || 1.0;
-      const wetGrip = input.wetGrip || 1.0;
+      const wetGrip = (input.wetGrip || 1.0) * this.grip;
       const speedAbs = Math.abs(this.speed);
       const speedFactor = Math.min(1, speedAbs / 14);
-      const maxTurnRate = (input.drift && !input.inRespectZone ? 2.65 : 1.95) * steerSens * wetGrip * (this.speed >= 0 ? 1 : -1) * (0.3 + 0.7 * speedFactor);
+      const maxTurnRate = (input.drift && !input.inRespectZone ? this.driftTurn : this.turnRate) * steerSens * Math.min(1.12, wetGrip) * (this.speed >= 0 ? 1 : -1) * (0.3 + 0.7 * speedFactor);
 
       if (speedAbs > 0.6 && Math.abs(turnInput) > 0.01) {
         targetAngVel = turnInput * maxTurnRate;
@@ -708,7 +903,7 @@ export class ScooterEntity {
         }
       } else if (input.backward) {
         if (this.speed > 2) {
-          this.speed = Math.max(0, this.speed - 48 * wetGrip * dt);
+          this.speed = Math.max(0, this.speed - this.brakeRate * wetGrip * dt);
           targetPitch = 0.075;
         } else {
           this.speed = Math.max(-10, this.speed - 18 * dt);
@@ -717,10 +912,10 @@ export class ScooterEntity {
         this.speed *= Math.exp(-0.88 * dt);
       }
 
-      // Centripetal lean proportional to speed & curve sharpness, then straighten gradually
+      // Centripetal lean (2-wheelers lean inward) or body roll (3/4-wheelers roll slightly outward)
       const centripetal = (this.speed * -this.angularVel) / 28;
-      targetLean = Math.max(-0.56, Math.min(0.56, centripetal * (input.drift ? 1.15 : 1.0)));
-      targetSteer = Math.max(-0.34, Math.min(0.34, this.angularVel * 0.16));
+      targetLean = Math.max(-0.56, Math.min(0.56, centripetal * this.leanScale * (input.drift ? 1.15 : 1.0)));
+      targetSteer = Math.max(-0.38, Math.min(0.38, this.angularVel * 0.16));
     }
 
     // Smooth motorcycle lean, handlebar steering, and suspension spring (frame-rate independent)
@@ -736,6 +931,9 @@ export class ScooterEntity {
     this.chassisGroup.position.y = Math.max(-0.04, this.suspHeave);
     this.chassisGroup.rotation.x = this.suspPitch;
     this.frontForkGroup.rotation.y = this.steerAngle;
+    for (const sp of this.steerWheelPivots) {
+      sp.rotation.y = this.steerAngle;
+    }
 
     // Sync seated riderGroup with bike lean & suspension while riding
     this.riderGroup.position.set(0, this.chassisGroup.position.y, 0);
@@ -756,10 +954,11 @@ export class ScooterEntity {
       this.headSlot.rotation.z = -this.leanAngle * 0.28;
     }
 
-    // Spin wheels proportionally to speed
-    this.wheelSpin += (this.speed / 0.36) * dt;
-    if (this.frontWheel) this.frontWheel.rotation.x = this.wheelSpin;
-    if (this.rearWheel) this.rearWheel.rotation.x = this.wheelSpin;
+    // Spin wheels proportionally to speed and wheel radius
+    this.wheelSpin += (this.speed / (this.wheelRadius || 0.36)) * dt;
+    for (const w of this.allWheels) {
+      w.rotation.x = this.wheelSpin;
+    }
 
     this.x += Math.sin(this.heading) * this.speed * dt;
     this.z += Math.cos(this.heading) * this.speed * dt;
@@ -788,7 +987,7 @@ export class ScooterEntity {
         if (Math.abs(diff) < 0.96 && (!this.isPlayer || !isSteering)) {
           this.heading += diff * (1 - Math.exp(-1.5 * dt));
         }
-        this.speed *= Math.exp(-0.55 * dt);
+        this.speed *= Math.exp(-(1 - this.offroadGrip * 0.65) * dt);
       }
     }
 

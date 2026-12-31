@@ -9,12 +9,23 @@
   <body>
     <canvas id="game-canvas"></canvas>
 
+    <!-- Loading Overlay (shown while building Nanded 3D world) -->
+    <div id="loading-overlay" class="loading-overlay hidden">
+      <div class="loading-card">
+        <div class="loading-spinner"></div>
+        <div class="loading-title">BUILDING NANDED CITY (MH-26)...</div>
+        <div class="loading-sub">Loading OpenStreetMap roads, bridges &amp; landmarks</div>
+      </div>
+    </div>
+
     <!-- In-Game HUD -->
     <div id="hud" class="hidden">
       <div class="hud-top-left">
         <div class="zone-pill" id="zone-badge">NANDED · VAZIRABAD</div>
+        <div class="zone-pill hidden" id="mp-hud-pill" style="border-color:#38bdf8;color:#38bdf8;">ROOM: ----</div>
         <div class="hud-pills-row">
           <div class="speed-pill" id="speed-badge">0 km/h</div>
+          <div class="speed-pill" id="vehicle-hud-badge" style="font-size:13px;border-color:#06d6a0;color:#06d6a0;">🏍️ MH-26 Commuter 150</div>
           <button id="btn-view-360" class="view-360-btn" type="button" title="Toggle 360° Bike View (O) — Drag/Swipe to orbit" aria-pressed="false">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
@@ -113,6 +124,13 @@
             <h2>2. MATCH SETTINGS</h2>
             <div class="settings-list">
               <label class="setting-item">
+                <span>Vehicle</span>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <strong id="selected-vehicle-label" style="font-size:12px;">🏍️ MH-26 Commuter 150</strong>
+                  <button id="open-vehicles-btn" class="btn small secondary" type="button">Change</button>
+                </div>
+              </label>
+              <label class="setting-item">
                 <span>Game Mode</span>
                 <select id="mode-select">
                   <option value="race">Parcel Race (First to Drop-off)</option>
@@ -194,6 +212,27 @@
                 </label>
                 <button id="open-audio-btn" class="btn secondary" type="button">Custom Audio Mixer</button>
               </div>
+            <div class="customizer-box mp-box">
+              <h3>ONLINE MULTIPLAYER (PLAY WITH FRIENDS)</h3>
+              <div class="mp-row">
+                <input id="mp-name" type="text" maxlength="18" placeholder="Your Rider Name" value="MH26 Rider" />
+                <button id="mp-create-btn" class="btn small primary" type="button">Create Room</button>
+              </div>
+              <div class="mp-row">
+                <input id="mp-code-input" type="text" maxlength="9" placeholder="Room Code (e.g. ABCD)" style="text-transform:uppercase;" />
+                <button id="mp-join-btn" class="btn small secondary" type="button">Join Room</button>
+              </div>
+              <div id="mp-room-box" class="mp-room-box hidden">
+                <div class="mp-row" style="justify-content:space-between;">
+                  <strong>ROOM: <span id="mp-room-code-text">----</span></strong>
+                  <div style="display:flex;gap:6px;">
+                    <button id="mp-copy-btn" class="btn small secondary" type="button">Copy Invite</button>
+                    <button id="mp-leave-btn" class="btn small" type="button">Leave</button>
+                  </div>
+                </div>
+                <div id="mp-roster" class="mp-roster"></div>
+              </div>
+              <p id="mp-status" class="small-note" style="margin-top:6px;">Play solo or create/join a room to race friends live.</p>
             </div>
           </div>
         </div>
@@ -246,7 +285,42 @@
         <p id="gameover-desc"></p>
         <div class="custom-actions">
           <button id="play-again-btn" class="btn primary">RIDE AGAIN</button>
+          <button id="gameover-vehicle-btn" class="btn secondary">CHANGE VEHICLE</button>
           <button id="back-menu-btn" class="btn secondary">BACK TO GARAGE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Vehicle Selection Modal -->
+    <div id="vehicle-modal" class="modal-backdrop hidden">
+      <div class="modal-card vehicle-modal-card">
+        <div class="modal-header">
+          <h2>SELECT YOUR VEHICLE (10 MODELS)</h2>
+          <button id="vehicle-back-btn" class="btn small" type="button">✕ Back</button>
+        </div>
+        <div class="vehicle-layout">
+          <div class="vehicle-preview-pane">
+            <canvas id="vehicle-preview-canvas" width="320" height="210"></canvas>
+            <div class="mp-row" style="justify-content:center;margin-top:6px;">
+              <button id="vp-angle-front" class="btn small secondary" type="button">Front</button>
+              <button id="vp-angle-side" class="btn small secondary" type="button">Side</button>
+              <button id="vp-angle-rear" class="btn small secondary" type="button">Rear</button>
+            </div>
+            <div class="vp-meta">
+              <div class="vp-head">
+                <strong id="vp-name">Motorcycle</strong>
+                <span id="vp-cat" class="mp-chip">Two-Wheeler</span>
+              </div>
+              <p id="vp-desc" class="small-note" style="margin:6px 0;"></p>
+              <div id="vp-stats" class="vp-stats"></div>
+            </div>
+          </div>
+          <div id="vehicle-grid" class="vehicle-grid"></div>
+        </div>
+        <div class="custom-actions" style="justify-content:flex-end;margin-top:12px;">
+          <button id="vehicle-cancel-btn" class="btn secondary" type="button">Back</button>
+          <button id="vehicle-confirm-btn" class="btn secondary" type="button">Select Vehicle</button>
+          <button id="vehicle-start-btn" class="btn primary" type="button">Select &amp; Start Ride</button>
         </div>
       </div>
     </div>
