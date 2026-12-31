@@ -220,29 +220,36 @@ function addInteriorSeats(g, y, frontZ, rearZ = null) {
 }
 
 function createExtrudedProfile(ptsZL, width, mat) {
-  // ptsZL is [[z, y], ...] in side profile; extrude along X centered at 0
+  // ptsZL is [[z, y], ...] in side profile; extrude along X centered at 0 with rounded bevels
   const shape = new THREE.Shape();
   ptsZL.forEach(([z, y], i) => {
     if (i === 0) shape.moveTo(z, y);
     else shape.lineTo(z, y);
   });
   shape.closePath();
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: width, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 2 });
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: width, bevelEnabled: true, bevelThickness: 0.07, bevelSize: 0.06, bevelSegments: 3 });
   geo.rotateY(-Math.PI / 2);
   geo.translate(width * 0.5, 0, 0);
   return new THREE.Mesh(geo, mat);
 }
 
 function addWheelArches(g, halfW, zs, radius, mat) {
+  const wellMat = new THREE.MeshStandardMaterial({ color: 0x0b0e14, roughness: 0.95 });
   for (const sx of [-1, 1]) {
     for (const z of zs) {
       const arch = new THREE.Mesh(
-        new THREE.TorusGeometry(radius + 0.06, 0.055, 8, 14, Math.PI),
+        new THREE.TorusGeometry(radius + 0.075, 0.065, 8, 16, Math.PI),
         mat
       );
       arch.rotation.y = Math.PI / 2;
       arch.position.set(sx * halfW, radius, z);
-      g.add(arch);
+      const well = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius + 0.05, radius + 0.05, 0.24, 14, 1, false, 0, Math.PI),
+        wellMat
+      );
+      well.rotation.z = Math.PI / 2;
+      well.position.set(sx * (halfW - 0.14), radius, z);
+      g.add(arch, well);
     }
   }
 }

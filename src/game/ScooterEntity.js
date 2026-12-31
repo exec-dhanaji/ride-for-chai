@@ -305,45 +305,83 @@ export class ScooterEntity {
       this.chassisGroup.add(shock);
     }
 
-    // Engine block + cooling fins
-    const engine = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.42, 0.44), engineMat);
-    engine.position.set(0, 0.48, 0.02);
-    this.chassisGroup.add(engine);
+    // Engine block + cooling fins + crankcase
+    const engine = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 0.38), engineMat);
+    engine.position.set(0, 0.48, 0.04);
+    const crank = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.38, 12), chromeMat);
+    crank.rotation.z = Math.PI / 2;
+    crank.position.set(0, 0.38, 0.02);
+    for (let f = 0; f < 4; f++) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.025, 0.34), frameMat);
+      fin.position.set(0, 0.56 + f * 0.055, 0.06);
+      this.chassisGroup.add(fin);
+    }
+    this.chassisGroup.add(engine, crank);
 
     // Tubular lower frame
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 1.05), frameMat);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 1.05), frameMat);
     frame.position.set(0, 0.68, -0.05);
     this.chassisGroup.add(frame);
 
-    // Chrome Exhaust Pipe + Muffler on right side
-    const exhaustPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.7, 8), chromeMat);
+    // Chrome Exhaust Pipe + Tapered Muffler on right side
+    const exhaustPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.72, 10), chromeMat);
     exhaustPipe.rotation.x = Math.PI / 2;
     exhaustPipe.position.set(0.21, 0.34, -0.15);
-    const muffler = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.65, 10), frameMat);
+    const muffler = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.052, 0.66, 12), frameMat);
     muffler.rotation.x = Math.PI / 2 - 0.12;
     muffler.position.set(0.23, 0.42, -0.62);
-    this.chassisGroup.add(exhaustPipe, muffler);
+    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.068, 0.08, 12), chromeMat);
+    tip.rotation.x = Math.PI / 2 - 0.12;
+    tip.position.set(0.23, 0.46, -0.96);
+    this.chassisGroup.add(exhaustPipe, muffler, tip);
 
-    // Sculpted Fuel Tank
-    const tank = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.3, 0.58), paintMat);
-    tank.position.set(0, 0.94, 0.25);
-    tank.rotation.x = 0.1;
-    const tankCap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 10), chromeMat);
-    tankCap.position.set(0, 1.1, 0.28);
+    // Sculpted Teardrop Fuel Tank (extruded side profile with rounded bevels)
+    const tankShape = new THREE.Shape();
+    tankShape.moveTo(-0.28, -0.1);
+    tankShape.lineTo(0.24, -0.06);
+    tankShape.quadraticCurveTo(0.32, 0.08, 0.14, 0.17);
+    tankShape.quadraticCurveTo(-0.08, 0.18, -0.28, 0.02);
+    tankShape.closePath();
+    const tankGeo = new THREE.ExtrudeGeometry(tankShape, {
+      depth: 0.28,
+      bevelEnabled: true,
+      bevelThickness: 0.08,
+      bevelSize: 0.06,
+      bevelSegments: 3,
+    });
+    tankGeo.rotateY(-Math.PI / 2);
+    tankGeo.translate(0.14, 0.94, 0.26);
+    const tank = new THREE.Mesh(tankGeo, paintMat);
+    const tankCap = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.03, 12), chromeMat);
+    tankCap.position.set(0, 1.16, 0.3);
+    // Side tank shrouds
+    for (const side of [-0.21, 0.21]) {
+      const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.18, 0.32), new THREE.MeshStandardMaterial({ color: accentCol, roughness: 0.35 }));
+      shroud.position.set(side, 0.88, 0.34);
+      shroud.rotation.x = -0.25;
+      this.chassisGroup.add(shroud);
+    }
     this.chassisGroup.add(tank, tankCap);
 
-    // Stepped Seat
-    const seatMain = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.54), seatMat);
-    seatMain.position.set(0, 0.84, -0.22);
-    const seatRear = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.34), seatMat);
-    seatRear.position.set(0, 0.9, -0.58);
-    seatRear.rotation.x = 0.15;
-    this.chassisGroup.add(seatMain, seatRear);
+    // Curved Stepped Seat + Pillion Grab Rail
+    const seatMain = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.54), seatMat);
+    seatMain.position.set(0, 0.83, -0.22);
+    const seatRear = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.34), seatMat);
+    seatRear.position.set(0, 0.89, -0.58);
+    seatRear.rotation.x = 0.16;
+    const grabRail = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.022, 8, 14, Math.PI), chromeMat);
+    grabRail.rotation.x = Math.PI / 2;
+    grabRail.rotation.z = Math.PI;
+    grabRail.position.set(0, 0.9, -0.74);
+    this.chassisGroup.add(seatMain, seatRear, grabRail);
 
-    // Rear Fender + Taillight + MH-26 Registration Plate
-    const rearFender = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.42), frameMat);
-    rearFender.position.set(0, 0.72, -0.88);
-    rearFender.rotation.x = -0.35;
+    // Curved Rear Mudguard + Taillight + MH-26 Registration Plate
+    const rearFender = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.42, 0.18, 14, 1, true, -0.8, 1.5),
+      frameMat
+    );
+    rearFender.rotation.z = Math.PI / 2;
+    rearFender.position.set(0, 0.36, -0.78);
     const taillight = new THREE.Mesh(
       new THREE.BoxGeometry(0.18, 0.08, 0.06),
       new THREE.MeshBasicMaterial({ color: 0xff1e38 })
@@ -357,7 +395,7 @@ export class ScooterEntity {
     plate.rotation.x = -0.25;
     this.chassisGroup.add(rearFender, taillight, plate);
 
-    // Front Steering Assembly (forks, wheel, fender, headlamp, handlebars, mirrors)
+    // Front Steering Assembly (forks, wheel, curved fender, headlamp, handlebars, mirrors)
     this.frontWheel = this.createWheelMesh(0.36, 0.13);
     this.frontWheel.position.set(0, -0.42, 0.06);
     this.frontForkGroup.add(this.frontWheel);
@@ -369,8 +407,12 @@ export class ScooterEntity {
       this.frontForkGroup.add(fork);
     }
 
-    const frontFender = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.07, 0.38), paintMat);
-    frontFender.position.set(0, -0.14, 0.08);
+    const frontFender = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.41, 0.41, 0.16, 14, 1, true, -0.65, 1.3),
+      paintMat
+    );
+    frontFender.rotation.z = Math.PI / 2;
+    frontFender.position.set(0, -0.42, 0.06);
     this.frontForkGroup.add(frontFender);
 
     // Headlamp + Cowl + Amber Indicators

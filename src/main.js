@@ -1812,19 +1812,45 @@ function initVehicleSelectorUI() {
   let pCam = null;
   let pGroup = null;
   let pRaf = null;
+  let previewYaw = 0.48;
+  let targetPreviewYaw = 0.48;
+  let autoSpinPreview = true;
+  let previewDragging = false;
+  let previewLastX = 0;
 
   const ensurePreview = () => {
     if (pRenderer) return;
     pRenderer = new THREE.WebGLRenderer({ canvas: previewCanvas, antialias: true, alpha: true });
     pRenderer.setSize(320, 200, false);
+    pRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+    pRenderer.toneMappingExposure = 1.15;
+    pRenderer.shadowMap.enabled = true;
     pScene = new THREE.Scene();
-    pCam = new THREE.PerspectiveCamera(42, 320 / 200, 0.2, 50);
-    pCam.position.set(3.8, 2.2, 4.4);
+    pCam = new THREE.PerspectiveCamera(40, 320 / 200, 0.2, 60);
+    pCam.position.set(0, 2.0, 5.2);
     pCam.lookAt(0, 0.85, 0);
-    pScene.add(new THREE.HemisphereLight(0xffffff, 0x475569, 1.15));
-    const dir = new THREE.DirectionalLight(0xfff7ed, 1.4);
-    dir.position.set(5, 8, 6);
-    pScene.add(dir);
+    pScene.add(new THREE.HemisphereLight(0xe0f2fe, 0x334155, 1.15));
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.65);
+    keyLight.position.set(5, 8, 6);
+    keyLight.castShadow = true;
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.75);
+    rimLight.position.set(-5, 4, -5);
+    pScene.add(keyLight, rimLight);
+
+    // Showroom turntable platform
+    const pad = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.75, 2.9, 0.08, 36),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65, metalness: 0.25 })
+    );
+    pad.position.y = -0.04;
+    pad.receiveShadow = true;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(2.6, 2.72, 36),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.01;
+    pScene.add(pad, ring);
   };
 
   const renderPreviewModel = (vSpec) => {
@@ -1836,6 +1862,13 @@ function initVehicleSelectorUI() {
     const dummy = new ScooterEntity(GAME_CONFIG.riders[selectedRiderIndex], true, vSpec);
     pGroup = dummy.group;
     pScene.add(pGroup);
+
+    // Smoothly frame camera to vehicle size & reset to front-3/4 view
+    const fitDist = 3.1 + (vSpec.collisionRadius || 1.1) * 1.45;
+    pCam.position.set(0, 1.45 + (vSpec.collisionRadius || 1.0) * 0.45, fitDist);
+    pCam.lookAt(0, 0.85, 0);
+    targetPreviewYaw = 0.48;
+    autoSpinPreview = true;
 
     document.getElementById('vp-name').textContent = `${vSpec.icon} ${vSpec.name}`;
     document.getElementById('vp-cat').textContent = vSpec.category;
@@ -1874,26 +1907,27 @@ function initVehicleSelectorUI() {
       return;
     }
     if (pGroup) {
-      if (!previewDragging) previewYaw += 0.012;
+      if (autoSpinPreview && !previewDragging) {
+        targetPreviewYaw += 0.008;
+      }
+      previewYaw += (targetPreviewYaw - previewYaw) * 0.14;
       pGroup.rotation.y = previewYaw;
     }
     pRenderer?.render(pScene, pCam);
     pRaf = requestAnimationFrame(tickPreview);
   };
 
-  let previewYaw = 0.5;
-  let previewDragging = false;
-  let previewLastX = 0;
   previewCanvas.style.touchAction = 'none';
   previewCanvas.style.cursor = 'grab';
   previewCanvas.addEventListener('pointerdown', (e) => {
     previewDragging = true;
+    autoSpinPreview = false;
     previewLastX = e.clientX;
     previewCanvas.style.cursor = 'grabbing';
   });
   window.addEventListener('pointermove', (e) => {
     if (!previewDragging) return;
-    previewYaw += (e.clientX - previewLastX) * 0.012;
+    targetPreviewYaw += (e.clientX - previewLastX) * 0.014;
     previewLastX = e.clientX;
   });
   window.addEventListener('pointerup', () => {
@@ -1944,9 +1978,9 @@ function initVehicleSelectorUI() {
     menuOverlay.classList.remove('hidden');
     openModal();
   });
-  document.getElementById('vp-angle-front')?.addEventListener('click', () => { previewYaw = 0.25; });
-  document.getElementById('vp-angle-side')?.addEventListener('click', () => { previewYaw = Math.PI * 0.5; });
-  document.getElementById('vp-angle-rear')?.addEventListener('click', () => { previewYaw = Math.PI - 0.25; });
+  document.getElementById('vp-angle-front')?.addEventListener('click', () => { autoSpinPreview = false; targetPreviewYaw = 0.14; });
+  document.getElementById('vp-angle-side')?.addEventListener('click', () => { autoSpinPreview = false; targetPreviewYaw = Math.PI * 0.5; });
+  document.getElementById('vp-angle-rear')?.addEventListener('click', () => { autoSpinPreview = false; targetPreviewYaw = Math.PI - 0.14; });
 
   document.getElementById('vehicle-back-btn')?.addEventListener('click', closeModal);
   document.getElementById('vehicle-cancel-btn')?.addEventListener('click', closeModal);
