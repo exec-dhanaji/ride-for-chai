@@ -1537,18 +1537,18 @@ export class NandedWorld {
     const ghatLm = this.landmarks.find((l) => l.id === 'nagina_ghat');
     if (ghatLm) {
       const g = new THREE.Group();
-      g.position.set(ghatLm.x, 0, ghatLm.z);
+      this.placeGroupOffRoad(g, ghatLm.x, ghatLm.z, 18);
       const ghatMat = new THREE.MeshStandardMaterial({ color: 0xb6ad9e, roughness: 0.88 });
       for (let s = 0; s < 4; s++) {
-        const step = new THREE.Mesh(new THREE.BoxGeometry(28, 0.6, 3.5), ghatMat);
-        step.position.set(0, 0.3 + s * 0.45, -s * 2.5);
+        const step = new THREE.Mesh(new THREE.BoxGeometry(16, 0.6, 3.2), ghatMat);
+        step.position.set(0, 0.3 + s * 0.45, -s * 2.4);
         g.add(step);
       }
       const sign = new THREE.Mesh(
-        new THREE.BoxGeometry(18, 2.6, 0.5),
+        new THREE.BoxGeometry(14, 2.4, 0.5),
         new THREE.MeshBasicMaterial({ map: this.makeSignTexture('NAGINA GHAT · गोदावरी घाट', 'SACRED RIVERFRONT · CALM ZONE', '#0c4a6e', '#38bdf8') })
       );
-      sign.position.set(0, 5.2, -10);
+      sign.position.set(0, 5.0, -9);
       g.add(sign);
       this.group.add(g);
     }
@@ -1557,7 +1557,7 @@ export class NandedWorld {
     const kalLm = this.landmarks.find((l) => l.id === 'kaleshwar_mandir');
     if (kalLm) {
       const g = new THREE.Group();
-      g.position.set(kalLm.x, 0, kalLm.z - 16);
+      this.placeGroupOffRoad(g, kalLm.x, kalLm.z, 16);
       const templeMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.7 });
       const hall = new THREE.Mesh(new THREE.BoxGeometry(14, 5.5, 14), templeMat);
       hall.position.y = 2.75;
@@ -1570,7 +1570,7 @@ export class NandedWorld {
     const uniLm = this.landmarks.find((l) => l.id === 'srtm_university');
     if (uniLm) {
       const g = new THREE.Group();
-      g.position.set(uniLm.x, 0, uniLm.z - 18);
+      this.placeGroupOffRoad(g, uniLm.x, uniLm.z, 20);
       const bldg = new THREE.Mesh(new THREE.BoxGeometry(32, 9, 14), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.75 }));
       bldg.position.y = 4.5;
       const sign = new THREE.Mesh(

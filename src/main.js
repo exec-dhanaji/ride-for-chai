@@ -431,7 +431,12 @@ async function startMatch(networkOpts = null) {
   scene.add(dropoffMesh);
 
   clearMissionRoute();
-  updateMissionRoute(true);
+  if (gameMode === 'free_ride') {
+    parcelMesh.visible = false;
+    dropoffMesh.visible = false;
+  } else {
+    updateMissionRoute(true);
+  }
 
   matchTimeLeft = gameMode === 'river_trial' ? 90 : 180;
   elapsedMatch = 0;
@@ -441,7 +446,11 @@ async function startMatch(networkOpts = null) {
   syncMusicUI(audio.bgmEnabled, false);
   audio.playEvent('intro');
   audio.startMusic();
-  showAlert(`PICK UP AT ${parcelLm.name.toUpperCase()} · DELIVER TO ${dropLm.name.toUpperCase()}`);
+  if (gameMode === 'free_ride') {
+    showAlert('FREE RIDE · EXPLORE NANDED CITY (NO TIMER)', 2600);
+  } else {
+    showAlert(`PICK UP AT ${parcelLm.name.toUpperCase()} · DELIVER TO ${dropLm.name.toUpperCase()}`);
+  }
   } finally {
     document.getElementById('loading-overlay')?.classList.add('hidden');
   }
@@ -538,7 +547,11 @@ function updateRivals(dt) {
     const r = rivals[i];
     let goalX = parcel.carrier ? parcel.carrier.x : parcel.x;
     let goalZ = parcel.carrier ? parcel.carrier.z : parcel.z;
-    if (r.hasParcel) {
+    if (gameMode === 'free_ride' && world?.landmarks?.length) {
+      const cruiseLm = world.landmarks[(i * 7 + Math.floor(now / 25000)) % world.landmarks.length];
+      goalX = cruiseLm.x;
+      goalZ = cruiseLm.z;
+    } else if (r.hasParcel) {
       goalX = dropoff.x;
       goalZ = dropoff.z;
     }
@@ -625,6 +638,25 @@ function updateRivals(dt) {
 
 function checkParcelAndPickups(now) {
   const all = [player, ...rivals];
+
+  if (gameMode === 'free_ride') {
+    parcel.mesh.visible = false;
+    dropoffMesh.visible = false;
+    // Still allow roadside chai/powerup pickups in Free Ride
+    for (const p of world.pickups) {
+      if (!p.mesh.visible) continue;
+      if (Math.hypot(player.x - p.x, player.z - p.z) < 5.5) {
+        p.mesh.visible = false;
+        p.respawnAt = now + 10000;
+        if (p.type === 'chai') {
+          player.boostTimer = 4.0;
+          audio.playEvent('boost');
+          showAlert('GARAM CHAI BOOST!');
+        }
+      }
+    }
+    return;
+  }
 
   if (!parcel.carrier) {
     parcel.mesh.visible = true;
@@ -1100,24 +1132,34 @@ function animate(now) {
   const rivalCarrying = Boolean(parcel.carrier && parcel.carrier !== player);
   const dParcel = !player.hasParcel && roadDist != null ? roadDist : Math.round(Math.hypot(player.x - parcel.x, player.z - parcel.z));
   const dDrop = player.hasParcel && roadDist != null ? roadDist : Math.round(Math.hypot(player.x - dropoff.x, player.z - dropoff.z));
-  if (player.hasParcel) {
-    parcelDistEl.textContent = 'COLLECTED ✓';
-    objTitle.textContent = `DELIVER TO: ${dropoff.name.toUpperCase()}`;
-  } else if (rivalCarrying) {
-    const cName = parcel.carrier.config?.name || 'Rival';
-    parcelDistEl.textContent = `${cName} · ${dParcel}\u00A0m`;
-    objTitle.textContent = `CHASE ${cName.toUpperCase()} (SPACE TO STEAL)`;
+  if (gameMode === 'free_ride') {
+    objTitle.textContent = 'FREE RIDE · EXPLORE NANDED';
+    parcelDistEl.textContent = routeTarget ? routeTarget.name : 'Open Roam';
+    dropoffDistEl.textContent = routeTarget
+      ? `${Math.round(Math.hypot(player.x - routeTarget.x, player.z - routeTarget.z))}\u00A0m`
+      : 'Any Nanded Road';
+    matchTimerEl.textContent = '∞ (No Limit)';
+    playerScoreEl.textContent = 'FREE ROAM';
   } else {
-    parcelDistEl.textContent = `${parcel.name || 'Chai Spot'} · ${dParcel}\u00A0m`;
-    objTitle.textContent = `PICK UP AT: ${(parcel.name || 'CHAI PARCEL').toUpperCase()}`;
-  }
-  dropoffDistEl.textContent = `${dropoff.name} · ${dDrop}\u00A0m`;
+    if (player.hasParcel) {
+      parcelDistEl.textContent = 'COLLECTED ✓';
+      objTitle.textContent = `DELIVER TO: ${dropoff.name.toUpperCase()}`;
+    } else if (rivalCarrying) {
+      const cName = parcel.carrier.config?.name || 'Rival';
+      parcelDistEl.textContent = `${cName} · ${dParcel}\u00A0m`;
+      objTitle.textContent = `CHASE ${cName.toUpperCase()} (SPACE TO STEAL)`;
+    } else {
+      parcelDistEl.textContent = `${parcel.name || 'Chai Spot'} · ${dParcel}\u00A0m`;
+      objTitle.textContent = `PICK UP AT: ${(parcel.name || 'CHAI PARCEL').toUpperCase()}`;
+    }
+    dropoffDistEl.textContent = `${dropoff.name} · ${dDrop}\u00A0m`;
 
-  const tSec = Math.max(0, Math.floor((gameMode === 'deathmatch' || gameMode === 'river_trial') ? matchTimeLeft : elapsedMatch));
-  const mm = String(Math.floor(tSec / 60)).padStart(2, '0');
-  const ss = String(tSec % 60).padStart(2, '0');
-  matchTimerEl.textContent = `${mm}:${ss}`;
-  playerScoreEl.textContent = gameMode === 'deathmatch' ? `${Math.round(player.holdTime)}s` : (player.hasParcel ? 'CARRYING' : 'RACING');
+    const tSec = Math.max(0, Math.floor((gameMode === 'deathmatch' || gameMode === 'river_trial') ? matchTimeLeft : elapsedMatch));
+    const mm = String(Math.floor(tSec / 60)).padStart(2, '0');
+    const ss = String(tSec % 60).padStart(2, '0');
+    matchTimerEl.textContent = `${mm}:${ss}`;
+    playerScoreEl.textContent = gameMode === 'deathmatch' ? `${Math.round(player.holdTime)}s` : (player.hasParcel ? 'CARRYING' : 'RACING');
+  }
 
   const recoverBtn = document.getElementById('btn-recover-bike');
   if (recoverBtn) {
@@ -1177,7 +1219,7 @@ function animate(now) {
 
   updateRemoteFriends(dt);
   mp.sendState(now, player);
-  updateMissionRoute(false, dt);
+  if (gameMode !== 'free_ride') updateMissionRoute(false, dt);
   const missionColor = player.hasParcel ? '#06d6a0' : '#ffbe0b';
   const radarRivals = [...rivals, ...[...remotePlayers.values()].map((rp) => ({
     x: rp.entity.x,
@@ -1185,7 +1227,17 @@ function animate(now) {
     hasParcel: rp.hasParcel,
     isRemote: true,
   }))];
-  minimap.render(player, radarRivals, world, parcel, dropoff, routeTarget, routePath, missionRoutePath, missionColor);
+  minimap.render(
+    player,
+    radarRivals,
+    world,
+    gameMode === 'free_ride' ? null : parcel,
+    gameMode === 'free_ride' ? null : dropoff,
+    routeTarget,
+    routePath,
+    gameMode === 'free_ride' ? null : missionRoutePath,
+    missionColor
+  );
   const nearRiver = Math.abs(player.z - 1650) < 280;
   atmosphere.update(player, is360View || isPhotoMode, nearRiver);
   atmosphere.render();
