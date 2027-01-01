@@ -506,7 +506,7 @@ async function startMatch(networkOpts = null) {
   clearMissionRoute();
   updateMissionRoute(true);
 
-  matchTimeLeft = 180;
+  matchTimeLeft = gameMode === 'river_trial' ? 90 : 180;
   elapsedMatch = 0;
   isPlaying = true;
   lastZone = '';
@@ -579,8 +579,34 @@ function triggerHitAction(attacker) {
   }
 }
 
+let routeWorker = null;
+function ensureRouteWorker() {
+  if (!world?.roadGraph || !world?.roadNodeCoords || typeof Worker === 'undefined') return null;
+  if (!routeWorker) {
+    routeWorker = new Worker(new URL('./game/routeWorker.js', import.meta.url), { type: 'module' });
+    const coords = [...world.roadNodeCoords.entries()];
+    const graph = [];
+    for (const [k, edges] of world.roadGraph.entries()) {
+      graph.push([k, edges.map((e) => [e.to, e.seg.len])]);
+    }
+    routeWorker.postMessage({ type: 'init', coords, graph });
+    routeWorker.onmessage = (ev) => {
+      const { id, path } = ev.data || {};
+      const rival = rivals[id];
+      if (rival && path && path.length >= 2) {
+        rival._navPath = path;
+        rival._navIdx = 1;
+      }
+      if (rival) rival._pathPending = false;
+    };
+  }
+  return routeWorker;
+}
+
+let nextGlobalRivalPathAt = 0;
 function updateRivals(dt) {
   const now = performance.now();
+  const worker = ensureRouteWorker();
   for (let i = 0; i < rivals.length; i++) {
     const r = rivals[i];
     let goalX = parcel.carrier ? parcel.carrier.x : parcel.x;
@@ -590,11 +616,43 @@ function updateRivals(dt) {
       goalZ = dropoff.z;
     }
 
-    // Recompute road-graph waypoints periodically so rivals follow Nanded roads smoothly
-    if (fullMapModal && (now > (r._nextPathAt || 0) || !r._navPath?.length)) {
-      r._nextPathAt = now + 2200 + i * 250;
-      r._navPath = fullMapModal.computeRoadPath(r.x, r.z, goalX, goalZ);
-      r._navIdx = 1;
+    // Off-thread staggered road-graph A* across rivals (never stalls main render thread)
+    const needsPath = !r._navPath?.length || (r._navIdx || 1) >= r._navPath.length - 1 || now > (r._nextPathAt || 0);
+    if (world && needsPath && !r._pathPending && now > nextGlobalRivalPathAt) {
+      nextGlobalRivalPathAt = now + 700;
+      r._nextPathAt = now + 5000 + i * 450;
+      if (worker) {
+        const sSnap = world.snapToNearestRoad(r.x, r.z);
+        const eSnap = world.snapToNearestRoad(goalX, goalZ);
+        if (sSnap.seg && eSnap.seg) {
+          const startSeeds = [];
+          const sOw = sSnap.seg.oneway;
+          if (sOw === 'yes' || sOw === '1' || sOw === 'true') { if (sSnap.seg.nodeKeyB) startSeeds.push(sSnap.seg.nodeKeyB); }
+          else if (sOw === '-1') { if (sSnap.seg.nodeKeyA) startSeeds.push(sSnap.seg.nodeKeyA); }
+          else { if (sSnap.seg.nodeKeyA) startSeeds.push(sSnap.seg.nodeKeyA); if (sSnap.seg.nodeKeyB) startSeeds.push(sSnap.seg.nodeKeyB); }
+
+          const goalKeys = [];
+          const eOw = eSnap.seg.oneway;
+          if (eOw === 'yes' || eOw === '1' || eOw === 'true') { if (eSnap.seg.nodeKeyA) goalKeys.push(eSnap.seg.nodeKeyA); }
+          else if (eOw === '-1') { if (eSnap.seg.nodeKeyB) goalKeys.push(eSnap.seg.nodeKeyB); }
+          else { if (eSnap.seg.nodeKeyA) goalKeys.push(eSnap.seg.nodeKeyA); if (eSnap.seg.nodeKeyB) goalKeys.push(eSnap.seg.nodeKeyB); }
+
+          if (startSeeds.length && goalKeys.length) {
+            r._pathPending = true;
+            worker.postMessage({
+              type: 'route',
+              id: i,
+              sx: r.x, sz: r.z, tx: goalX, tz: goalZ,
+              startSeeds, goalKeys,
+              startSnapPt: [sSnap.x, sSnap.z],
+              endSnapPt: [eSnap.x, eSnap.z],
+            });
+          }
+        }
+      } else if (fullMapModal) {
+        r._navPath = fullMapModal.computeRoadPath(r.x, r.z, goalX, goalZ);
+        r._navIdx = 1;
+      }
     }
 
     let tx = goalX;
@@ -1023,13 +1081,17 @@ function animate(now) {
     inRespectZone: Boolean(respectZone),
   };
 
-  // Fixed-step sub-stepping for consistent bike & rival physics across all frame rates
-  const subSteps = dt > 0.02 ? 2 : 1;
-  const subDt = dt / subSteps;
-  for (let s = 0; s < subSteps; s++) {
-    player.updatePhysics(subDt, input, world.bounds, world);
-    updateRivals(subDt);
-  }
+  try {
+    // Fixed-step sub-stepping for consistent bike & rival physics across all frame rates
+    const subSteps = dt > 0.02 ? 2 : 1;
+    const subDt = dt / subSteps;
+    for (let s = 0; s < subSteps; s++) {
+      player.updatePhysics(subDt, input, world.bounds, world);
+      updateRivals(subDt);
+    }
+    if (!Number.isFinite(player.x) || !Number.isFinite(player.z) || !Number.isFinite(player.speed)) {
+      recoverPlayerToRoad(true);
+    }
 
   // Player stuck detection: if throttle is held while blocked near 0 speed, move to clear road
   if (input.forward && Math.abs(player.speed) < 1.1 && player.crashState === 'none' && player.stunTimer <= 0) {
@@ -1078,20 +1140,30 @@ function animate(now) {
     zoneBadge.textContent = zoneText;
   }
   speedBadge.textContent = `${Math.round(Math.abs(player.speed) * 2.2)} km/h`;
-  const roadDist = missionRoutePath && missionRoutePath.length >= 2
+  const roadDist = missionRoutePath && missionRoutePath.length >= 2 && !missionRoutePath.isFallback
     ? Math.round(FullMapModal.computePathDistance(missionRoutePath))
     : null;
+  const rivalCarrying = Boolean(parcel.carrier && parcel.carrier !== player);
   const dParcel = !player.hasParcel && roadDist != null ? roadDist : Math.round(Math.hypot(player.x - parcel.x, player.z - parcel.z));
   const dDrop = player.hasParcel && roadDist != null ? roadDist : Math.round(Math.hypot(player.x - dropoff.x, player.z - dropoff.z));
-  parcelDistEl.textContent = player.hasParcel ? 'COLLECTED ✓' : `${parcel.name || 'Chai Spot'} · ${dParcel}\u00A0m`;
+  if (player.hasParcel) {
+    parcelDistEl.textContent = 'COLLECTED ✓';
+    objTitle.textContent = `DELIVER TO: ${dropoff.name.toUpperCase()}`;
+  } else if (rivalCarrying) {
+    const cName = parcel.carrier.config?.name || 'Rival';
+    parcelDistEl.textContent = `${cName} · ${dParcel}\u00A0m`;
+    objTitle.textContent = `CHASE ${cName.toUpperCase()} (SPACE TO STEAL)`;
+  } else {
+    parcelDistEl.textContent = `${parcel.name || 'Chai Spot'} · ${dParcel}\u00A0m`;
+    objTitle.textContent = `PICK UP AT: ${(parcel.name || 'CHAI PARCEL').toUpperCase()}`;
+  }
   dropoffDistEl.textContent = `${dropoff.name} · ${dDrop}\u00A0m`;
 
-  const tSec = Math.max(0, Math.floor(gameMode === 'deathmatch' ? matchTimeLeft : elapsedMatch));
+  const tSec = Math.max(0, Math.floor((gameMode === 'deathmatch' || gameMode === 'river_trial') ? matchTimeLeft : elapsedMatch));
   const mm = String(Math.floor(tSec / 60)).padStart(2, '0');
   const ss = String(tSec % 60).padStart(2, '0');
   matchTimerEl.textContent = `${mm}:${ss}`;
   playerScoreEl.textContent = gameMode === 'deathmatch' ? `${Math.round(player.holdTime)}s` : (player.hasParcel ? 'CARRYING' : 'RACING');
-  objTitle.textContent = player.hasParcel ? `DELIVER TO: ${dropoff.name.toUpperCase()}` : `PICK UP AT: ${(parcel.name || 'CHAI PARCEL').toUpperCase()}`;
 
   const recoverBtn = document.getElementById('btn-recover-bike');
   if (recoverBtn) {
@@ -1161,6 +1233,9 @@ function animate(now) {
   }))];
   minimap.render(player, radarRivals, world, parcel, dropoff, routeTarget, routePath, missionRoutePath, missionColor);
   renderer.render(scene, camera);
+  } catch (err) {
+    console.error('Game loop recovered from frame error:', err);
+  }
 }
 
 function populateSearchPlaces() {
@@ -1208,7 +1283,12 @@ function clearMissionRoute() {
 function updateMissionRoute(force = false, dt = 0) {
   if (!player || !parcel || !dropoff || !fullMapModal) return;
   const activeTarget = player.hasParcel ? dropoff : parcel;
-  const targetKey = `${player.hasParcel ? 'drop' : 'pickup'}:${Math.round(activeTarget.x)}:${Math.round(activeTarget.z)}`;
+  const rivalCarrying = Boolean(!player.hasParcel && parcel.carrier && parcel.carrier !== player);
+  const targetKey = player.hasParcel
+    ? `drop:${Math.round(dropoff.x)}:${Math.round(dropoff.z)}`
+    : rivalCarrying
+      ? `carrier:${parcel.carrier.config?.name || 'rival'}`
+      : `pickup:${Math.round(parcel.x)}:${Math.round(parcel.z)}`;
   const colorHex = player.hasParcel ? 0x06d6a0 : 0xffbe0b;
   const colorCss = player.hasParcel ? '#06d6a0' : '#ffbe0b';
 
@@ -1216,14 +1296,15 @@ function updateMissionRoute(force = false, dt = 0) {
   const targetChanged = targetKey !== missionRouteTargetKey;
   let offRoute = false;
   if (missionRoutePath && missionRoutePath.length >= 2) {
-    // Trim passed waypoints along the road path
+    // Keep route origin synced to player for accurate live distance & line rendering
+    missionRoutePath[0] = [player.x, player.z];
     let trimmed = false;
     while (missionRoutePath.length > 2 && Math.hypot(missionRoutePath[1][0] - player.x, missionRoutePath[1][1] - player.z) < 22) {
       missionRoutePath.splice(1, 1);
       trimmed = true;
     }
     const nextDist = Math.hypot(missionRoutePath[1][0] - player.x, missionRoutePath[1][1] - player.z);
-    if (nextDist > 45 && missionRouteTimer <= 0) offRoute = true;
+    if (nextDist > 55 && missionRouteTimer <= 0) offRoute = true;
     if (trimmed && missionRouteLine && !targetChanged && !offRoute) {
       missionRouteLine.geometry.dispose();
       missionRouteLine.geometry = new THREE.BufferGeometry().setFromPoints(
@@ -1232,16 +1313,22 @@ function updateMissionRoute(force = false, dt = 0) {
     }
   }
 
-  if (force || targetChanged || !missionRoutePath || offRoute || missionRouteTimer <= 0) {
+  const movingCarrierRefresh = rivalCarrying && missionRouteTimer <= 0;
+  if (force || targetChanged || !missionRoutePath || offRoute || movingCarrierRefresh) {
     missionRouteTargetKey = targetKey;
-    missionRouteTimer = 1.5;
-    missionRoutePath = fullMapModal.computeRoadPath(player.x, player.z, activeTarget.x, activeTarget.z);
+    missionRouteTimer = rivalCarrying ? 2.5 : 2.0;
+    const computed = fullMapModal.computeRoadPath(player.x, player.z, activeTarget.x, activeTarget.z);
+    if (computed.isFallback && missionRoutePath && !targetChanged) {
+      // Keep previous valid road path if temporary off-road snap fails
+    } else {
+      missionRoutePath = computed;
+    }
     if (missionRouteLine) {
       scene.remove(missionRouteLine);
       missionRouteLine.geometry.dispose();
       missionRouteLine = null;
     }
-    if (missionRoutePath && missionRoutePath.length >= 2) {
+    if (missionRoutePath && missionRoutePath.length >= 2 && !missionRoutePath.isFallback) {
       const pts3d = missionRoutePath.map(([x, z]) => new THREE.Vector3(x, 0.45, z));
       missionRouteLine = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints(pts3d),
@@ -1276,6 +1363,10 @@ function applyRouteTarget(found, path = null) {
   clearRoute();
   routeTarget = found;
   routePath = path || (fullMapModal ? fullMapModal.computeRoadPath(player.x, player.z, found.x, found.z) : [[player.x, player.z], [found.x, found.z]]);
+  if (routePath?.isFallback) {
+    showAlert(`NO CONNECTED ROAD ROUTE TO ${found.name.toUpperCase()}`, 2200);
+    return;
+  }
 
   const pts3d = routePath.map(([x, z]) => new THREE.Vector3(x, 0.55, z));
   const lineGeo = new THREE.BufferGeometry().setFromPoints(pts3d);

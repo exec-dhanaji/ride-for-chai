@@ -313,6 +313,11 @@ export class FullMapModal {
     this.routeTarget = target;
     this.routePath = path;
 
+    if (path.isFallback) {
+      this.infoEl.textContent = `No connected road route found to ${name} (off-network)`;
+      return;
+    }
+
     let dist = 0;
     for (let i = 0; i < path.length - 1; i++) {
       dist += Math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1]);
@@ -338,7 +343,9 @@ export class FullMapModal {
     const startSnap = this.world.snapToNearestRoad(sx, sz);
     const endSnap = this.world.snapToNearestRoad(tx, tz);
     if (!startSnap.seg || !endSnap.seg || !this.world.roadGraph) {
-      return [[sx, sz], [tx, tz]];
+      const fb = [[sx, sz], [tx, tz]];
+      fb.isFallback = true;
+      return fb;
     }
 
     const nodeCoords = this.world.roadNodeCoords;
@@ -355,7 +362,11 @@ export class FullMapModal {
       if (eSeg.nodeKeyA) goalKeys.add(eSeg.nodeKeyA);
       if (eSeg.nodeKeyB) goalKeys.add(eSeg.nodeKeyB);
     }
-    if (goalKeys.size === 0) return [[sx, sz], [tx, tz]];
+    if (goalKeys.size === 0) {
+      const fb = [[sx, sz], [tx, tz]];
+      fb.isFallback = true;
+      return fb;
+    }
 
     const [ex, ez] = [endSnap.x, endSnap.z];
 
@@ -414,7 +425,7 @@ export class FullMapModal {
 
     let reachedGoal = null;
     let iter = 0;
-    while (heap.length && iter < 60000) {
+    while (heap.length && iter < 15000) {
       iter++;
       const [, u] = popHeap();
       if (closed.has(u)) continue;
@@ -442,12 +453,16 @@ export class FullMapModal {
     }
 
     if (!reachedGoal) {
-      return [[sx, sz], [tx, tz]];
+      const fb = [[sx, sz], [tx, tz]];
+      fb.isFallback = true;
+      return fb;
     }
 
     const path = [[tx, tz], [endSnap.x, endSnap.z]];
     let cur = reachedGoal;
-    while (cur) {
+    const seenTrace = new Set();
+    while (cur && !seenTrace.has(cur)) {
+      seenTrace.add(cur);
       const [cx, cz] = getCoord(cur);
       path.push([cx, cz]);
       cur = prev.get(cur);
