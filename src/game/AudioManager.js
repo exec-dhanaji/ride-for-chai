@@ -33,6 +33,18 @@ export class AudioManager {
     }
   }
 
+  unlock() {
+    this.ensureContext();
+    if (this.bgmEnabled && !this.muted) {
+      const el = this.ensureBgm();
+      el.muted = false;
+      el.volume = this.bgmBaseVolume;
+      if (el.paused) {
+        el.play().catch(() => {});
+      }
+    }
+  }
+
   toggleMute() {
     this.muted = !this.muted;
     if (this.muted && this.ctx) {

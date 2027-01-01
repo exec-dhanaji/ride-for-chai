@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VEHICLES } from '../config/vehiclesConfig.js';
-import { buildScooterBody, buildFourOrThreeWheelerBody, attachOptionalVehicleGLB, disposeObject3D } from './VehicleModels.js';
+import { buildScooterBody, buildFourOrThreeWheelerBody, attachOptionalVehicleGLB, disposeObject3D, createVehicleContactShadow } from './VehicleModels.js';
 
 const gltfLoader = new GLTFLoader();
 const textureLoader = new THREE.TextureLoader();
@@ -282,7 +282,14 @@ export class ScooterEntity {
     const bodyCol = new THREE.Color(this.config.color || '#ffbe0b');
     const accentCol = new THREE.Color(this.config.accent || '#fb5607');
 
-    const paintMat = new THREE.MeshStandardMaterial({ color: bodyCol, roughness: 0.28, metalness: 0.45 });
+    const paintMat = new THREE.MeshPhysicalMaterial({
+      color: bodyCol,
+      roughness: 0.32,
+      metalness: 0.36,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.08,
+    });
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.5, metalness: 0.65 });
     const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.2, metalness: 0.9 });
     const seatMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88, metalness: 0.05 });
@@ -292,6 +299,7 @@ export class ScooterEntity {
     this.rearWheel = this.createWheelMesh(0.36, 0.15);
     this.rearWheel.position.set(0, 0.36, -0.78);
     this.chassisGroup.add(this.rearWheel);
+    this.group.add(createVehicleContactShadow(1.1, 2.35));
 
     const swingarm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.62), frameMat);
     swingarm.position.set(0, 0.38, -0.48);
@@ -1000,6 +1008,24 @@ export class ScooterEntity {
     this.wheelSpin += (this.speed / (this.wheelRadius || 0.36)) * dt;
     for (const w of this.allWheels) {
       w.rotation.x = this.wheelSpin;
+    }
+
+    // Dynamic brake light & turn indicator emissives
+    const sig = this.chassisGroup.userData?.signalLights;
+    if (sig) {
+      const braking = Boolean(input.brake || (this.speed > 1 && input.backward));
+      for (const tm of sig.tailMats) {
+        tm.emissiveIntensity = braking ? 3.2 : 0.85;
+      }
+      const blinkOn = Math.floor(performance.now() / 260) % 2 === 0;
+      const turnLeft = this.steerAngle > 0.14;
+      const turnRight = this.steerAngle < -0.14;
+      for (const lm of sig.leftIndMats) {
+        lm.emissiveIntensity = turnLeft && blinkOn ? 2.6 : 0.25;
+      }
+      for (const rm of sig.rightIndMats) {
+        rm.emissiveIntensity = turnRight && blinkOn ? 2.6 : 0.25;
+      }
     }
 
     this.x += Math.sin(this.heading) * this.speed * dt;

@@ -4,9 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>MH 26 Rider — Nanded City 3D</title>
-    <script type="module" crossorigin src="/assets/index-DozwBFgJ.js"></script>
-    <link rel="modulepreload" crossorigin href="/assets/three-vendor-Cky5wNMy.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-Dz_x2b2L.css">
+    <script type="module" crossorigin src="/assets/index-BfMhB1Hd.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/three-vendor-RJAl-F2U.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-DI5FOLmk.css">
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
@@ -160,7 +160,10 @@
               <label class="setting-item">
                 <span>Time of Day</span>
                 <select id="time-select">
-                  <option value="day">Nanded Day</option>
+                  <option value="morning">Morning Sunlight</option>
+                  <option value="day" selected>Nanded Day</option>
+                  <option value="golden">Golden Hour</option>
+                  <option value="dhaba_evening">Dhaba Evening</option>
                   <option value="night">Nanded Night</option>
                 </select>
               </label>
@@ -175,8 +178,10 @@
               <label class="setting-item">
                 <span>Graphics</span>
                 <select id="graphics-select">
-                  <option value="high" selected>High (Shadows + Reflections)</option>
+                  <option value="low">Low (Max FPS)</option>
                   <option value="balanced">Balanced (Mobile Fast)</option>
+                  <option value="high" selected>High (Shadows + Reflections)</option>
+                  <option value="cinematic">Cinematic (HDR + Bloom + DoF)</option>
                 </select>
               </label>
               <label class="setting-item">
@@ -214,6 +219,7 @@
                 </label>
                 <button id="open-audio-btn" class="btn secondary" type="button">Custom Audio Mixer</button>
               </div>
+            </div>
             <div class="customizer-box mp-box">
               <h3>ONLINE MULTIPLAYER (PLAY WITH FRIENDS)</h3>
               <div class="mp-row">
@@ -307,6 +313,7 @@
               <button id="vp-angle-front" class="btn small secondary" type="button">Front</button>
               <button id="vp-angle-side" class="btn small secondary" type="button">Side</button>
               <button id="vp-angle-rear" class="btn small secondary" type="button">Rear</button>
+              <button id="vp-tour-next" class="btn small primary" type="button" title="Scroll or click to inspect details">Tour (1/6)</button>
             </div>
             <div class="vp-meta">
               <div class="vp-head">

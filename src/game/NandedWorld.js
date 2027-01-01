@@ -195,15 +195,38 @@ export class NandedWorld {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(160, 160);
+    tex.repeat.set(420, 420);
+    tex.anisotropy = 4;
     return tex;
   }
 
   buildGround(isNight) {
-    const groundGeo = new THREE.PlaneGeometry(8000, 8000);
+    const groundGeo = new THREE.PlaneGeometry(12000, 12000, 96, 96);
+    // Only add distant Deccan plateau silhouettes strictly OUTSIDE the full playable Nanded bounds
+    const b = this.bounds || { minX: -3400, maxX: 3400, minZ: -5100, maxZ: 5100 };
+    const pad = 180;
+    const pos = groundGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const gx = pos.getX(i);
+      const gz = -pos.getY(i);
+      const dxOut = Math.max(0, b.minX - pad - gx, gx - (b.maxX + pad));
+      const dzOut = Math.max(0, b.minZ - pad - gz, gz - (b.maxZ + pad));
+      const outDist = Math.hypot(dxOut, dzOut);
+      if (outDist > 0) {
+        const t = Math.min(1, outDist / 900);
+        const hill = (Math.sin(gx * 0.0032) * Math.cos(gz * 0.0029) + 0.55 * Math.sin(gx * 0.007 + gz * 0.005)) * 22 * t * t;
+        pos.setZ(i, Math.max(-1.0, hill));
+      }
+    }
+    groundGeo.computeVertexNormals();
+
+    const groundTex = this.createGroundTexture(isNight);
+    const groundBump = this.createGroundBumpTexture();
     const groundMat = new THREE.MeshStandardMaterial({
-      map: this.createGroundTexture(isNight),
-      roughness: 0.95,
+      map: groundTex,
+      bumpMap: groundBump,
+      bumpScale: 0.14,
+      roughness: 0.94,
       metalness: 0.0,
     });
     const ground = new THREE.Mesh(groundGeo, groundMat);
@@ -213,26 +236,111 @@ export class NandedWorld {
     this.group.add(ground);
   }
 
+  createGroundBumpTexture() {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 1600; i++) {
+      const v = 95 + Math.floor(Math.random() * 68);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(Math.random() * 128, Math.random() * 128, 2 + Math.random() * 2, 2 + Math.random() * 2);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(420, 420);
+    tex.anisotropy = 4;
+    return tex;
+  }
+
+  createNormalMapFromCanvas(canvas, strength = 1.6) {
+    const w = canvas.width;
+    const h = canvas.height;
+    const ctx = canvas.getContext('2d');
+    const src = ctx.getImageData(0, 0, w, h).data;
+    const out = new Uint8Array(w * h * 4);
+    const luma = (x, y) => {
+      const ix = ((x % w) + w) % w;
+      const iy = ((y % h) + h) % h;
+      const idx = (iy * w + ix) * 4;
+      return (src[idx] * 0.299 + src[idx + 1] * 0.587 + src[idx + 2] * 0.114) / 255;
+    };
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dx = (luma(x - 1, y) - luma(x + 1, y)) * strength;
+        const dy = (luma(x, y - 1) - luma(x, y + 1)) * strength;
+        const dz = 1.0;
+        const len = Math.hypot(dx, dy, dz);
+        const i = (y * w + x) * 4;
+        out[i] = Math.round(((dx / len) * 0.5 + 0.5) * 255);
+        out[i + 1] = Math.round(((dy / len) * 0.5 + 0.5) * 255);
+        out[i + 2] = Math.round(((dz / len) * 0.5 + 0.5) * 255);
+        out[i + 3] = 255;
+      }
+    }
+    const nTex = new THREE.DataTexture(out, w, h, THREE.RGBAFormat);
+    nTex.colorSpace = THREE.NoColorSpace;
+    nTex.wrapS = THREE.RepeatWrapping;
+    nTex.wrapT = THREE.RepeatWrapping;
+    nTex.needsUpdate = true;
+    return nTex;
+  }
+
   buildGodavariRiver(waterWays = [], isNight = false) {
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 256;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = isNight ? '#0f3b5c' : '#175d8c';
+    // Muddy green-brown Godavari river palette with subtle sunlit ripples
+    ctx.fillStyle = isNight ? '#0c2330' : '#265347';
     ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 180; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(120, 200, 255, 0.14)' : 'rgba(10, 40, 70, 0.18)';
-      ctx.fillRect(Math.random() * 256, Math.random() * 256, 18 + Math.random() * 26, 2);
+    for (let i = 0; i < 240; i++) {
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(130, 195, 190, 0.14)' : (i % 2 === 0 ? 'rgba(30, 62, 52, 0.24)' : 'rgba(92, 82, 54, 0.15)');
+      ctx.fillRect(Math.random() * 256, Math.random() * 256, 16 + Math.random() * 28, 2 + Math.random() * 2);
     }
     this.waterTex = new THREE.CanvasTexture(c);
+    this.waterTex.colorSpace = THREE.SRGBColorSpace;
     this.waterTex.wrapS = THREE.RepeatWrapping;
     this.waterTex.wrapT = THREE.RepeatWrapping;
     this.waterTex.repeat.set(45, 3);
 
-    const waterMat = new THREE.MeshStandardMaterial({
+    // Multi-scale wave height canvas -> tangent-space normal map (NoColorSpace)
+    const wc = document.createElement('canvas');
+    wc.width = 128;
+    wc.height = 128;
+    const wctx = wc.getContext('2d');
+    const wImg = wctx.createImageData(128, 128);
+    for (let y = 0; y < 128; y++) {
+      for (let x = 0; x < 128; x++) {
+        const u = (x / 128) * Math.PI * 2;
+        const v = (y / 128) * Math.PI * 2;
+        const h = 0.5 + 0.22 * Math.sin(u * 3 + v * 2) + 0.16 * Math.cos(u * 7 - v * 5) + 0.12 * Math.sin(u * 13 + v * 11);
+        const val = Math.max(0, Math.min(255, Math.round(h * 255)));
+        const idx = (y * 128 + x) * 4;
+        wImg.data[idx] = val;
+        wImg.data[idx + 1] = val;
+        wImg.data[idx + 2] = val;
+        wImg.data[idx + 3] = 255;
+      }
+    }
+    wctx.putImageData(wImg, 0, 0);
+    this.waterNormalTex = this.createNormalMapFromCanvas(wc, 2.2);
+    this.waterNormalTex.repeat.set(55, 4);
+
+    const waterMat = new THREE.MeshPhysicalMaterial({
       map: this.waterTex,
-      roughness: 0.18,
-      metalness: 0.35,
+      normalMap: this.waterNormalTex,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughness: 0.12,
+      metalness: 0.16,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.08,
+      ior: 1.333,
+      reflectivity: 0.9,
+      envMapIntensity: 1.35,
       side: THREE.DoubleSide,
     });
 
@@ -366,7 +474,18 @@ export class NandedWorld {
       ctx.stroke();
     }
 
-    // Concrete / tar expansion seams
+    // Concrete / tar expansion seams, subtle asphalt repair patches & manhole cover
+    ctx.fillStyle = isNight ? 'rgba(12,14,18,0.45)' : 'rgba(28,31,38,0.34)';
+    ctx.fillRect(98, 24, 52, 34);
+    ctx.fillRect(22, 136, 44, 28);
+    ctx.fillStyle = isNight ? '#262b34' : '#434a57';
+    ctx.beginPath();
+    ctx.arc(204, 118, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
     ctx.strokeStyle = 'rgba(0,0,0,0.28)';
     ctx.lineWidth = 2;
     for (const y of [64, 192]) {
@@ -380,7 +499,75 @@ export class NandedWorld {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = 4;
+    this._lastRoadCanvas = c;
     return tex;
+  }
+
+  createRoadRoughnessTextures() {
+    const buildRough = (wet) => {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = wet ? '#707070' : '#d2d2d2';
+      ctx.fillRect(0, 0, 256, 256);
+      // Tire tracks slightly smoother
+      ctx.fillStyle = wet ? '#282828' : '#b2b2b2';
+      ctx.fillRect(42, 0, 42, 256);
+      ctx.fillRect(172, 0, 42, 256);
+      if (wet) {
+        // Uneven wet patches & damp streaks (never a uniform mirror)
+        for (let i = 0; i < 18; i++) {
+          const px = Math.random() * 220;
+          const py = Math.random() * 220;
+          const rx = 14 + Math.random() * 34;
+          const ry = 18 + Math.random() * 44;
+          const g = ctx.createRadialGradient(px, py, 2, px, py, Math.max(rx, ry));
+          g.addColorStop(0, 'rgba(24,24,24,0.92)');
+          g.addColorStop(1, 'rgba(110,110,110,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(px - rx, py - ry, rx * 2, ry * 2);
+        }
+      }
+      for (let i = 0; i < 1400; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+        ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = 4;
+      return tex;
+    };
+    return {
+      dry: buildRough(false),
+      wet: buildRough(true),
+    };
+  }
+
+  setWeather(weatherMode = 'clear') {
+    if (!this.roadMaterial || !this.roadRoughTextures) return;
+    if (weatherMode === 'rain') {
+      this.roadMaterial.roughnessMap = this.roadRoughTextures.wet;
+      this.roadMaterial.roughness = 0.42;
+      this.roadMaterial.metalness = 0.14;
+      this.roadMaterial.color.setHex(0xcbd5e1);
+      this.roadMaterial.envMapIntensity = 1.25;
+    } else if (weatherMode === 'cloudy') {
+      this.roadMaterial.roughnessMap = this.roadRoughTextures.dry;
+      this.roadMaterial.roughness = 0.72;
+      this.roadMaterial.metalness = 0.08;
+      this.roadMaterial.color.setHex(0xe2e8f0);
+      this.roadMaterial.envMapIntensity = 0.95;
+    } else {
+      this.roadMaterial.roughnessMap = this.roadRoughTextures.dry;
+      this.roadMaterial.roughness = 0.84;
+      this.roadMaterial.metalness = 0.05;
+      this.roadMaterial.color.setHex(0xffffff);
+      this.roadMaterial.envMapIntensity = 0.85;
+    }
+    this.roadMaterial.needsUpdate = true;
   }
 
   createCurbTexture(isNight) {
@@ -654,12 +841,16 @@ export class NandedWorld {
     roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUv, 2));
     roadGeo.setIndex(roadIdx);
     const roadTex = this.createConcreteTexture(isNight);
+    const roadNormalTex = this._lastRoadCanvas ? this.createNormalMapFromCanvas(this._lastRoadCanvas, 1.45) : null;
+    this.roadRoughTextures = this.createRoadRoughnessTextures();
     this.roadMaterial = new THREE.MeshStandardMaterial({
       map: roadTex,
-      bumpMap: roadTex,
-      bumpScale: 0.04,
-      roughness: 0.78,
-      metalness: 0.06,
+      normalMap: roadNormalTex,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: this.roadRoughTextures.dry,
+      roughness: 0.84,
+      metalness: 0.05,
+      envMapIntensity: 0.85,
       side: THREE.DoubleSide,
     });
     const roadMesh = new THREE.Mesh(roadGeo, this.roadMaterial);
@@ -2048,7 +2239,18 @@ export class NandedWorld {
         }
       }
     }
-    return new THREE.CanvasTexture(c);
+
+    // Subtle ground-contact Ambient Occlusion gradient along building base
+    const aoGrad = ctx.createLinearGradient(0, 224, 0, 256);
+    aoGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    aoGrad.addColorStop(1, 'rgba(10, 14, 22, 0.24)');
+    ctx.fillStyle = aoGrad;
+    ctx.fillRect(0, 224, 256, 32);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex._sourceCanvas = c;
+    return tex;
   }
 
   buildBuildings(buildings, isNight) {
@@ -2073,6 +2275,92 @@ export class NandedWorld {
         valid.push([cx, cz, w, d, h]);
       }
     }
+
+    // Spatial hash of existing OSM buildings so street-frontage infill never overlaps
+    const bGrid = new Map();
+    const cellSz = 24;
+    const addBGrid = (b) => {
+      const gx = Math.floor(b[0] / cellSz);
+      const gz = Math.floor(b[1] / cellSz);
+      const k = `${gx},${gz}`;
+      if (!bGrid.has(k)) bGrid.set(k, []);
+      bGrid.get(k).push(b);
+    };
+    for (const b of valid) addBGrid(b);
+
+    const hasNearbyBuilding = (cx, cz, w, d) => {
+      const gx = Math.floor(cx / cellSz);
+      const gz = Math.floor(cz / cellSz);
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oz = -1; oz <= 1; oz++) {
+          const list = bGrid.get(`${gx + ox},${gz + oz}`);
+          if (!list) continue;
+          for (const [bx, bz, bw, bd] of list) {
+            if (Math.abs(cx - bx) < (w + bw) * 0.5 + 1.8 && Math.abs(cz - bz) < (d + bd) * 0.5 + 1.8) {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    };
+
+    // Campus exclusion box (keep GP Nanded exact)
+    let gpBox = null;
+    const gpB = this.campuses?.govtPolytechnic?.boundary;
+    if (gpB && gpB.length) {
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const [x, z] of gpB) {
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+      }
+      gpBox = { minX: minX - 10, maxX: maxX + 10, minZ: minZ - 10, maxZ: maxZ + 10 };
+    }
+
+    // Fill Nanded street frontages with houses, 2-3 storey shop-houses, and apartments
+    for (let sIdx = 0; sIdx < this.roadSegments.length && valid.length < 5500; sIdx++) {
+      const seg = this.roadSegments[sIdx];
+      if (seg.bridge || seg.len < 16) continue;
+      const dx = seg.x2 - seg.x1;
+      const dz = seg.z2 - seg.z1;
+      const nx = -dz / seg.len;
+      const nz = dx / seg.len;
+      const stepDist = seg.isMajor ? 22 : 20;
+      for (let dAlong = 10; dAlong < seg.len - 8 && valid.length < 5500; dAlong += stepDist) {
+        const bx = seg.x1 + (dx / seg.len) * dAlong;
+        const bz = seg.z1 + (dz / seg.len) * dAlong;
+        for (const side of [-1, 1]) {
+          if (valid.length >= 5500) break;
+          const seed = (sIdx * 31 + Math.floor(dAlong) * 7 + (side > 0 ? 3 : 11)) & 0xffff;
+          const isCommercial = seg.isMajor || (seed % 5 === 0);
+          const w = isCommercial ? 8.5 + (seed % 6) : 6.5 + (seed % 5);
+          const d = isCommercial ? 7.5 + ((seed >> 2) % 5) : 6.5 + ((seed >> 2) % 4);
+          const h = isCommercial ? 7.2 + ((seed >> 4) % 7) : 4.2 + ((seed >> 4) % 4);
+          const offset = seg.halfW + Math.max(w, d) * 0.5 + 3.6;
+          const cx = Math.round((bx + nx * side * offset) * 10) / 10;
+          const cz = Math.round((bz + nz * side * offset) * 10) / 10;
+
+          if (cx < this.bounds.minX + 20 || cx > this.bounds.maxX - 20 || cz < this.bounds.minZ + 20 || cz > this.bounds.maxZ - 20) continue;
+          if (gpBox && cx >= gpBox.minX && cx <= gpBox.maxX && cz >= gpBox.minZ && cz <= gpBox.maxZ) continue;
+          if (this.isInRespectZone(cx, cz)) continue;
+
+          const hx = w * 0.5 + 1.5;
+          const hz = d * 0.5 + 1.5;
+          const clear =
+            this.isClearOfAllRoads(cx, cz, 0.6) &&
+            this.isClearOfAllRoads(cx - hx, cz - hz, 0.4) &&
+            this.isClearOfAllRoads(cx + hx, cz - hz, 0.4) &&
+            this.isClearOfAllRoads(cx - hx, cz + hz, 0.4) &&
+            this.isClearOfAllRoads(cx + hx, cz + hz, 0.4);
+          if (!clear) continue;
+          if (hasNearbyBuilding(cx, cz, w, d)) continue;
+
+          const nb = [cx, cz, w, d, h];
+          valid.push(nb);
+          addBGrid(nb);
+        }
+      }
+    }
     if (!valid.length) return;
 
     // Partition buildings into Concrete, Brick, and Glass-Commercial
@@ -2092,22 +2380,31 @@ export class NandedWorld {
     const palResidential = isNight ? [0x2b2d42, 0x35394c] : [0xe5dccb, 0xd6d3cd, 0xcbd5e1];
     const palOld = isNight ? [0x3a322d, 0x2d2a32] : [0xd6be9f, 0xe2d5c1];
 
+    const concreteTex = this.createBuildingTexture(isNight, 'concrete');
+    const brickTex = this.createBuildingTexture(isNight, 'brick');
+    const glassTex = this.createBuildingTexture(isNight, 'glass');
     const styleMats = {
       concrete: new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        map: this.createBuildingTexture(isNight, 'concrete'),
+        map: concreteTex,
+        normalMap: concreteTex._sourceCanvas ? this.createNormalMapFromCanvas(concreteTex._sourceCanvas, 1.1) : null,
+        normalScale: new THREE.Vector2(0.45, 0.45),
         roughness: 0.86,
         metalness: 0.04,
       }),
       brick: new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        map: this.createBuildingTexture(isNight, 'brick'),
+        map: brickTex,
+        normalMap: brickTex._sourceCanvas ? this.createNormalMapFromCanvas(brickTex._sourceCanvas, 1.35) : null,
+        normalScale: new THREE.Vector2(0.55, 0.55),
         roughness: 0.9,
         metalness: 0.02,
       }),
       glass: new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        map: this.createBuildingTexture(isNight, 'glass'),
+        map: glassTex,
+        normalMap: glassTex._sourceCanvas ? this.createNormalMapFromCanvas(glassTex._sourceCanvas, 0.9) : null,
+        normalScale: new THREE.Vector2(0.35, 0.35),
         roughness: 0.18,
         metalness: 0.65,
       }),
@@ -2156,7 +2453,7 @@ export class NandedWorld {
 
     // 3D Rooftop Parapets, Balconies, Water Tanks, AC Outdoor Units & Compound Walls
     const maxCount = valid.length;
-    const roofCount = Math.min(maxCount, 3000);
+    const roofCount = Math.min(maxCount, 5500);
     const roofInst = new THREE.InstancedMesh(
       boxGeo,
       new THREE.MeshStandardMaterial({ color: isNight ? 0x2b2d42 : 0xcbc4b8, roughness: 0.9 }),
@@ -2822,6 +3119,10 @@ export class NandedWorld {
   update(dt, now) {
     if (this.waterTex) {
       this.waterTex.offset.x += dt * 0.035;
+    }
+    if (this.waterNormalTex) {
+      this.waterNormalTex.offset.x -= dt * 0.045;
+      this.waterNormalTex.offset.y += dt * 0.022;
     }
 
     for (const p of this.pickups) {

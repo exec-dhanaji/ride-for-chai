@@ -8,6 +8,8 @@ import { Minimap } from './game/Minimap.js';
 import { FullMapModal } from './game/FullMapModal.js';
 import { MultiplayerClient } from './game/MultiplayerClient.js';
 import { disposeObject3D } from './game/VehicleModels.js';
+import { VisualAtmosphere } from './game/VisualAtmosphere.js';
+import { PuddleAndParticles } from './game/PuddleAndParticles.js';
 
 const audio = new AudioManager();
 const canvas = document.getElementById('game-canvas');
@@ -21,6 +23,8 @@ renderer.toneMappingExposure = 1.12;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.5, 3200);
+const atmosphere = new VisualAtmosphere(renderer, scene, camera);
+let puddleParticles = null;
 
 // DOM Elements
 const menuOverlay = document.getElementById('menu-overlay');
@@ -73,6 +77,7 @@ let cameraZoom = 1;
 let cameraHeading = 0;
 const cameraLookTarget = new THREE.Vector3();
 let is360View = false;
+let isPhotoMode = false;
 let orbitYaw = 0;
 let orbitPitch = 0.28;
 const ORBIT_MIN_PITCH = 0.08;
@@ -126,7 +131,15 @@ function renderRiderCards() {
     `;
     card.addEventListener('click', () => {
       selectedRiderIndex = idx;
-      renderRiderCards();
+      // Unlock WebAudio & BGM on any user interaction (fixes browser autoplay blocks on live HTTPS)
+const unlockAudioOnce = () => {
+  if (isPlaying) audio.unlock();
+  else audio.ensureContext();
+};
+window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
+window.addEventListener('keydown', unlockAudioOnce, { passive: true });
+
+renderRiderCards();
     });
     riderGrid.appendChild(card);
   });
@@ -180,7 +193,15 @@ document.getElementById('face-upload').addEventListener('change', (e) => {
     rider.faceUrl = url;
     rider.glbUrl = '';
   }
-  renderRiderCards();
+  // Unlock WebAudio & BGM on any user interaction (fixes browser autoplay blocks on live HTTPS)
+const unlockAudioOnce = () => {
+  if (isPlaying) audio.unlock();
+  else audio.ensureContext();
+};
+window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
+window.addEventListener('keydown', unlockAudioOnce, { passive: true });
+
+renderRiderCards();
 });
 
 document.getElementById('open-audio-btn').addEventListener('click', () => {
@@ -196,7 +217,8 @@ async function startMatch(networkOpts = null) {
     setMpStatus('Waiting for the room host to start the ride...');
     return;
   }
-  audio.ensureContext();
+  audio.bgmEnabled = document.getElementById('music-select')?.value !== 'off';
+  audio.unlock();
   menuOverlay.classList.add('hidden');
   gameoverModal.classList.add('hidden');
   const loadingOverlay = document.getElementById('loading-overlay');
@@ -211,12 +233,18 @@ async function startMatch(networkOpts = null) {
       if (networkOpts.settings.weather) document.getElementById('weather-select').value = networkOpts.settings.weather;
     }
 
-  // Clear previous scene
+  // Clear previous scene & dispose previous atmosphere/particle pools
+  if (puddleParticles) {
+    puddleParticles.dispose();
+    puddleParticles = null;
+  }
+  atmosphere.dispose();
   while (scene.children.length > 0) {
     scene.remove(scene.children[0]);
   }
 
-  const isNight = document.getElementById('time-select').value === 'night';
+  const timeMode = document.getElementById('time-select').value || 'day';
+  const isNight = timeMode === 'night';
   weatherMode = document.getElementById('weather-select')?.value || 'clear';
   const graphicsMode = document.getElementById('graphics-select')?.value || 'high';
   steerSensitivity = Number(document.getElementById('sensitivity-select')?.value) || 1.0;
@@ -224,120 +252,18 @@ async function startMatch(networkOpts = null) {
   const spawnId = document.getElementById('spawn-select').value;
   const rivalCount = Number(document.getElementById('rivals-select').value) || 5;
 
-  renderer.setPixelRatio(graphicsMode === 'balanced' ? 1 : Math.min(window.devicePixelRatio, 2));
-
-  const fogColor = isNight ? 0x090f20 : weatherMode === 'rain' ? 0x64748b : weatherMode === 'cloudy' ? 0x94a3b8 : 0xc7dce8;
-  const fogDensity = isNight ? 0.0013 : weatherMode === 'rain' ? 0.00145 : weatherMode === 'cloudy' ? 0.00095 : 0.00072;
-  scene.background = new THREE.Color(fogColor);
-  scene.fog = new THREE.FogExp2(fogColor, fogDensity);
-
-  // Photorealistic Sky Dome + PMREM Environment Map for real reflections on glass, puddles & chrome
-  const skyCanvas = document.createElement('canvas');
-  skyCanvas.width = 64;
-  skyCanvas.height = 512;
-  const skyCtx = skyCanvas.getContext('2d');
-  const grad = skyCtx.createLinearGradient(0, 0, 0, 512);
-  if (isNight) {
-    grad.addColorStop(0, '#020617');
-    grad.addColorStop(0.52, '#0f172a');
-    grad.addColorStop(0.84, '#1e293b');
-    grad.addColorStop(1, '#334155');
-  } else {
-    grad.addColorStop(0, '#1d4ed8');
-    grad.addColorStop(0.35, '#3b82f6');
-    grad.addColorStop(0.68, '#93c5fd');
-    grad.addColorStop(0.88, '#e0f2fe');
-    grad.addColorStop(1, '#fef3c7');
-  }
-  skyCtx.fillStyle = grad;
-  skyCtx.fillRect(0, 0, 64, 512);
-  if (isNight) {
-    skyCtx.fillStyle = 'rgba(255,255,255,0.7)';
-    for (let s = 0; s < 90; s++) {
-      skyCtx.fillRect(Math.random() * 64, Math.random() * 320, 1, 1);
-    }
-  }
-  const skyTex = new THREE.CanvasTexture(skyCanvas);
-  skyTex.colorSpace = THREE.SRGBColorSpace;
-  const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(2400, 32, 20),
-    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false })
-  );
-  scene.add(skyDome);
-
-  // Generate IBL environment reflections from the sky dome
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-  envScene.add(new THREE.Mesh(
-    new THREE.SphereGeometry(50, 16, 12),
-    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide })
-  ));
-  scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-  pmrem.dispose();
-
-  // Visible sun / moon disc in the sky
-  const sunDisc = new THREE.Mesh(
-    new THREE.SphereGeometry(38, 16, 16),
-    new THREE.MeshBasicMaterial({ color: isNight ? 0xe2e8f0 : 0xfffbeb, fog: false })
-  );
-  sunDisc.position.set(500, isNight ? 380 : 620, -900);
-  scene.add(sunDisc);
-
-  const hemi = new THREE.HemisphereLight(
-    isNight ? 0x475569 : 0xbae6fd,
-    isNight ? 0x1e293b : 0x786b59,
-    isNight ? 0.6 : 0.9
-  );
-  scene.add(hemi);
-
-  const dir = new THREE.DirectionalLight(isNight ? 0x93c5fd : 0xfff3db, isNight ? 0.65 : 1.55);
-  dir.position.set(160, 240, 110);
-  dir.castShadow = true;
-  const shadowRes = graphicsMode === 'balanced' ? 1024 : 2048;
-  dir.shadow.mapSize.width = shadowRes;
-  dir.shadow.mapSize.height = shadowRes;
-  dir.shadow.camera.near = 20;
-  dir.shadow.camera.far = 750;
-  const sBound = 160;
-  dir.shadow.camera.left = -sBound;
-  dir.shadow.camera.right = sBound;
-  dir.shadow.camera.top = sBound;
-  dir.shadow.camera.bottom = -sBound;
-  dir.shadow.bias = -0.0004;
-  scene.add(dir);
-  scene.add(dir.target);
-  scene.userData.sunLight = dir;
-  scene.userData.hemiLight = hemi;
-  scene.userData.skyDome = skyDome;
-  scene.userData.sunDisc = sunDisc;
-  dayCycleAngle = isNight ? -0.35 : 0.85;
+  const atmoInfo = atmosphere.setup(timeMode, weatherMode, graphicsMode);
+  dayCycleAngle = atmoInfo.dayAngle;
 
   world = new NandedWorld(scene);
   await world.load(isNight);
+  world.setWeather(weatherMode);
   fullMapModal = new FullMapModal(world, applyRouteTarget, clearRoute);
   routePath = null;
-  if (world.roadMaterial) {
-    world.roadMaterial.roughness = weatherMode === 'rain' ? 0.24 : weatherMode === 'cloudy' ? 0.65 : 0.78;
-  }
 
-  // Monsoon rain particle system
+  puddleParticles = new PuddleAndParticles(scene, world, atmoInfo.preset);
+  puddleParticles.init(weatherMode, isNight);
   rainSystem = null;
-  if (weatherMode === 'rain') {
-    const rainCount = 900;
-    const rainGeo = new THREE.BufferGeometry();
-    const rainPos = new Float32Array(rainCount * 3);
-    for (let i = 0; i < rainCount; i++) {
-      rainPos[i * 3] = (Math.random() - 0.5) * 90;
-      rainPos[i * 3 + 1] = Math.random() * 35;
-      rainPos[i * 3 + 2] = (Math.random() - 0.5) * 90;
-    }
-    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
-    rainSystem = new THREE.Points(
-      rainGeo,
-      new THREE.PointsMaterial({ color: 0xcbd5e1, size: 0.22, transparent: true, opacity: 0.65 })
-    );
-    scene.add(rainSystem);
-  }
   populateSearchPlaces();
   routeTarget = null;
   routeLine = null;
@@ -355,6 +281,7 @@ async function startMatch(networkOpts = null) {
   cameraHeading = 0;
   cameraLookTarget.set(spawnRoad.x, 1.65, spawnRoad.z);
   camera.position.set(spawnRoad.x, 4.4, spawnRoad.z - 9.0);
+  atmosphere.attachPlayerHeadlight(player.group);
   scene.add(player.group);
   if (world.trafficManager) {
     world.trafficManager.setPlayer(player);
@@ -1036,12 +963,44 @@ function updateCamera(dt) {
   while (hDiff < -Math.PI) hDiff += Math.PI * 2;
   cameraHeading += hDiff * (1 - Math.exp(-7.5 * dt));
 
+  if (cameraMode === 2) {
+    // First-Person Rider / Windshield View
+    const eyeY = (player.vehicleSpec?.hasRider ? 1.52 : 1.38) + (player.suspensionOffset || 0) * 0.25;
+    const fwdX = Math.sin(player.heading);
+    const fwdZ = Math.cos(player.heading);
+    const eyeX = player.x + fwdX * 0.32;
+    const eyeZ = player.z + fwdZ * 0.32;
+    const fpAlpha = 1 - Math.exp(-18 * dt);
+    camera.position.x += (eyeX - camera.position.x) * fpAlpha;
+    camera.position.y += (eyeY - camera.position.y) * fpAlpha;
+    camera.position.z += (eyeZ - camera.position.z) * fpAlpha;
+    cameraLookTarget.set(eyeX + fwdX * 22, eyeY - 0.35, eyeZ + fwdZ * 22);
+    camera.lookAt(cameraLookTarget);
+    return;
+  }
+
   const baseDist = player.vehicleSpec?.camDist ?? 8.8;
   const baseHeight = player.vehicleSpec?.camHeight ?? 4.2;
   const dist = (cameraMode === 0 ? baseDist + speedRatio * 1.6 : -(baseDist + 0.7)) * cameraZoom;
-  const height = (cameraMode === 0 ? baseHeight + speedRatio * 0.4 : baseHeight + 0.6) * cameraZoom;
-  const cx = player.x - Math.sin(cameraHeading) * dist;
-  const cz = player.z - Math.cos(cameraHeading) * dist;
+  const height = (cameraMode === 0 ? baseHeight + speedRatio * 0.4 + (player.suspensionOffset || 0) * 0.35 : baseHeight + 0.6) * cameraZoom;
+  let cx = player.x - Math.sin(cameraHeading) * dist;
+  let cz = player.z - Math.cos(cameraHeading) * dist;
+
+  // Prevent chase camera from clipping inside nearby buildings
+  if (world && world.getNearbyObstacles) {
+    const nearbyObs = world.getNearbyObstacles(cx, cz);
+    for (const ob of nearbyObs) {
+      if (ob.kind === 'building') {
+        const pad = 1.4;
+        if (Math.abs(cx - ob.x) < ob.halfW + pad && Math.abs(cz - ob.z) < ob.halfD + pad) {
+          cx = player.x - Math.sin(cameraHeading) * (dist * 0.45);
+          cz = player.z - Math.cos(cameraHeading) * (dist * 0.45);
+          break;
+        }
+      }
+    }
+  }
+
   const posAlpha = 1 - Math.exp(-10 * dt);
   camera.position.x += (cx - camera.position.x) * posAlpha;
   camera.position.y += (height - camera.position.y) * posAlpha;
@@ -1106,15 +1065,10 @@ function animate(now) {
   audio.updateEngine(respectZone ? 0.15 : Math.abs(player.speed) / player.maxSpeed, isPlaying);
   audio.updateAmbience(weatherMode === 'rain', isPlaying && !respectZone);
 
-  if (rainSystem) {
-    rainSystem.position.set(player.x, 0, player.z);
-    const pos = rainSystem.geometry.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      let y = pos.getY(i) - 34 * dt;
-      if (y < 0) y = 35;
-      pos.setY(i, y);
-    }
-    pos.needsUpdate = true;
+  if (puddleParticles) {
+    const isDrifting = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    const isBraking = keys.has('KeyS') || keys.has('ArrowDown');
+    puddleParticles.update(dt, player, isDrifting, isBraking);
   }
   world.update(dt, now);
   checkParcelAndPickups(now);
@@ -1232,7 +1186,18 @@ function animate(now) {
     isRemote: true,
   }))];
   minimap.render(player, radarRivals, world, parcel, dropoff, routeTarget, routePath, missionRoutePath, missionColor);
-  renderer.render(scene, camera);
+  const nearRiver = Math.abs(player.z - 1650) < 280;
+  atmosphere.update(player, is360View || isPhotoMode, nearRiver);
+  atmosphere.render();
+  if (typeof window !== 'undefined') {
+    window.__RFC_PERF = {
+      fps: dt > 0 ? Math.round(1 / dt) : 60,
+      drawCalls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+    };
+  }
   } catch (err) {
     console.error('Game loop recovered from frame error:', err);
   }
@@ -1582,9 +1547,19 @@ window.addEventListener('keydown', (e) => {
       player.heldItem = null;
       powerupPill.classList.add('hidden');
     }
+  } else if (e.code === 'KeyV') {
+    isPhotoMode = !isPhotoMode;
+    set360View(isPhotoMode);
+    const hudEl = document.getElementById('hud');
+    if (hudEl) hudEl.style.opacity = isPhotoMode ? '0.25' : '1';
+    showAlert(isPhotoMode ? 'PHOTO MODE · DRAG TO FRAME · PRESS V TO EXIT' : 'PHOTO MODE EXITED', 1600);
   } else if (e.code === 'KeyC') {
     if (is360View) set360View(false);
-    else cameraMode = (cameraMode + 1) % 2;
+    else {
+      cameraMode = (cameraMode + 1) % 3;
+      const modeNames = ['CHASE CAMERA', 'FRONT LOOK CAMERA', 'FIRST-PERSON RIDER VIEW'];
+      showAlert(modeNames[cameraMode] || 'CAMERA CHANGED', 1100);
+    }
   } else if (e.code === 'KeyO') {
     set360View(!is360View);
   } else if (e.code === 'KeyG') {
@@ -1645,6 +1620,7 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  atmosphere.onResize(window.innerWidth, window.innerHeight);
 });
 
 document.getElementById('start-btn').addEventListener('click', () => startMatch());
@@ -1905,6 +1881,44 @@ function initVehicleSelectorUI() {
   let pRaf = null;
   let previewYaw = 0.48;
   let targetPreviewYaw = 0.48;
+  let previewTourStep = 0;
+  let pCamTargetPos = new THREE.Vector3(0, 1.85, 5.2);
+  let pCamLookAt = new THREE.Vector3(0, 0.85, 0);
+  let currentSpecForTour = getVehicleById(previewVehicleId);
+  const TOUR_LABELS = ['1/6 Full', '2/6 Front', '3/6 Paint', '4/6 Wheels', '5/6 Detail', '6/6 Reset'];
+  const applyTourStep = (step) => {
+    previewTourStep = ((step % 6) + 6) % 6;
+    const tourBtn = document.getElementById('vp-tour-next');
+    if (tourBtn) tourBtn.textContent = `Tour (${TOUR_LABELS[previewTourStep].split(' ')[0]})`;
+    const r = currentSpecForTour?.collisionRadius || 1.1;
+    const fit = 3.1 + r * 1.45;
+    autoSpinPreview = previewTourStep === 0 || previewTourStep === 5;
+    if (previewTourStep === 0 || previewTourStep === 5) {
+      targetPreviewYaw = 0.48;
+      pCamTargetPos.set(0, 1.45 + r * 0.45, fit);
+      pCamLookAt.set(0, 0.85, 0);
+    } else if (previewTourStep === 1) {
+      targetPreviewYaw = 0.12;
+      pCamTargetPos.set(0, 1.1, fit * 0.72);
+      pCamLookAt.set(0, 0.72, 0.4);
+    } else if (previewTourStep === 2) {
+      targetPreviewYaw = 1.08;
+      pCamTargetPos.set(0, 1.45, fit * 0.78);
+      pCamLookAt.set(0, 0.9, 0);
+    } else if (previewTourStep === 3) {
+      targetPreviewYaw = Math.PI * 0.5;
+      pCamTargetPos.set(0, 0.62, fit * 0.7);
+      pCamLookAt.set(0, 0.4, 0.6);
+    } else if (previewTourStep === 4) {
+      targetPreviewYaw = -0.65;
+      pCamTargetPos.set(0, 1.85, fit * 0.65);
+      pCamLookAt.set(0, 1.05, 0.15);
+    }
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      pCam.position.copy(pCamTargetPos);
+      previewYaw = targetPreviewYaw;
+    }
+  };
   let autoSpinPreview = true;
   let previewDragging = false;
   let previewLastX = 0;
@@ -1955,10 +1969,16 @@ function initVehicleSelectorUI() {
     pScene.add(pGroup);
 
     // Smoothly frame camera to vehicle size & reset to front-3/4 view
+    currentSpecForTour = vSpec;
     const fitDist = 3.1 + (vSpec.collisionRadius || 1.1) * 1.45;
-    pCam.position.set(0, 1.45 + (vSpec.collisionRadius || 1.0) * 0.45, fitDist);
-    pCam.lookAt(0, 0.85, 0);
+    pCamTargetPos.set(0, 1.45 + (vSpec.collisionRadius || 1.0) * 0.45, fitDist);
+    pCamLookAt.set(0, 0.85, 0);
+    pCam.position.copy(pCamTargetPos);
+    pCam.lookAt(pCamLookAt);
     targetPreviewYaw = 0.48;
+    previewTourStep = 0;
+    const tourBtn = document.getElementById('vp-tour-next');
+    if (tourBtn) tourBtn.textContent = 'Tour (1/6)';
     autoSpinPreview = true;
 
     document.getElementById('vp-name').textContent = `${vSpec.icon} ${vSpec.name}`;
@@ -2003,6 +2023,8 @@ function initVehicleSelectorUI() {
       }
       previewYaw += (targetPreviewYaw - previewYaw) * 0.14;
       pGroup.rotation.y = previewYaw;
+      pCam.position.lerp(pCamTargetPos, 0.12);
+      pCam.lookAt(pCamLookAt);
     }
     pRenderer?.render(pScene, pCam);
     pRaf = requestAnimationFrame(tickPreview);
@@ -2069,6 +2091,11 @@ function initVehicleSelectorUI() {
     menuOverlay.classList.remove('hidden');
     openModal();
   });
+  previewCanvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    applyTourStep(previewTourStep + (e.deltaY > 0 ? 1 : -1));
+  }, { passive: false });
+  document.getElementById('vp-tour-next')?.addEventListener('click', () => applyTourStep(previewTourStep + 1));
   document.getElementById('vp-angle-front')?.addEventListener('click', () => { autoSpinPreview = false; targetPreviewYaw = 0.14; });
   document.getElementById('vp-angle-side')?.addEventListener('click', () => { autoSpinPreview = false; targetPreviewYaw = Math.PI * 0.5; });
   document.getElementById('vp-angle-rear')?.addEventListener('click', () => { autoSpinPreview = false; targetPreviewYaw = Math.PI - 0.14; });
@@ -2091,6 +2118,14 @@ function initVehicleSelectorUI() {
   const initialV = getVehicleById(selectedVehicleId);
   if (selLabel) selLabel.textContent = `${initialV.icon} ${initialV.name}`;
 }
+
+// Unlock WebAudio & BGM on any user interaction (fixes browser autoplay blocks on live HTTPS)
+const unlockAudioOnce = () => {
+  if (isPlaying) audio.unlock();
+  else audio.ensureContext();
+};
+window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
+window.addEventListener('keydown', unlockAudioOnce, { passive: true });
 
 renderRiderCards();
 initVehicleSelectorUI();

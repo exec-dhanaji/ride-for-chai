@@ -498,6 +498,7 @@ html, body {
   gap: 8px;
   max-height: 370px;
   overflow-y: auto;
+  overflow-x: hidden;
   padding-right: 4px;
 }
 
@@ -508,6 +509,9 @@ html, body {
   background: #fff;
   cursor: pointer;
   text-align: left;
+  min-width: 0;
+  overflow-wrap: break-word;
+  word-break: normal;
   transition: transform 0.1s ease, background 0.15s ease;
 }
 
@@ -547,6 +551,11 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
+  max-width: clamp(220px, calc(100vw - 384px), 640px);
+}
+
+.hud-top-left > div {
+  flex-wrap: wrap;
 }
 
 .zone-pill, .speed-pill, .powerup-pill {
@@ -615,6 +624,7 @@ html, body {
   border-radius: 14px;
   padding: var(--sp-2);
   min-width: 220px;
+  max-width: 340px;
 }
 
 .obj-title {

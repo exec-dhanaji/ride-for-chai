@@ -4,6 +4,41 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 const gltfLoader = new GLTFLoader();
 let cachedTreadTex = null;
 let cachedDustTex = null;
+let cachedContactShadowTex = null;
+
+function getContactShadowTexture() {
+  if (cachedContactShadowTex) return cachedContactShadowTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createRadialGradient(64, 64, 12, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(5, 8, 15, 0.72)');
+  grad.addColorStop(0.55, 'rgba(5, 8, 15, 0.42)');
+  grad.addColorStop(0.85, 'rgba(5, 8, 15, 0.12)');
+  grad.addColorStop(1, 'rgba(5, 8, 15, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  cachedContactShadowTex = tex;
+  return tex;
+}
+
+export function createVehicleContactShadow(width = 1.6, length = 3.2) {
+  const geo = new THREE.PlaneGeometry(width, length);
+  const mat = new THREE.MeshBasicMaterial({
+    map: getContactShadowTexture(),
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    opacity: 0.85,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.025;
+  return mesh;
+}
 
 function getTreadTexture() {
   if (cachedTreadTex) return cachedTreadTex;
@@ -52,7 +87,7 @@ export function disposeObject3D(root) {
     if (obj.material) {
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
-        if (m.map && m.map !== cachedTreadTex && m.map !== cachedDustTex) m.map.dispose();
+        if (m.map && m.map !== cachedTreadTex && m.map !== cachedDustTex && m.map !== cachedContactShadowTex) m.map.dispose();
         m.dispose();
       }
     }
@@ -163,9 +198,14 @@ function addDoorsAndHandles(g, halfW, y, doorZs, handleMat) {
 }
 
 function addLightsAndPlates(g, halfW, y, fz, rz, plateBg = '#f8fafc', roundHeadlights = false) {
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xfff8dc });
-  const tailMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-  const indMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+  const headMat = new THREE.MeshStandardMaterial({ color: 0xfffbeb, emissive: 0xfef3c7, emissiveIntensity: 1.25, roughness: 0.15 });
+  const tailMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0xef4444, emissiveIntensity: 0.9, roughness: 0.25 });
+  const leftIndMat = new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0xf59e0b, emissiveIntensity: 0.35, roughness: 0.3 });
+  const rightIndMat = new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0xf59e0b, emissiveIntensity: 0.35, roughness: 0.3 });
+  g.userData.signalLights = g.userData.signalLights || { tailMats: [], leftIndMats: [], rightIndMats: [] };
+  g.userData.signalLights.tailMats.push(tailMat);
+  g.userData.signalLights.leftIndMats.push(leftIndMat);
+  g.userData.signalLights.rightIndMats.push(rightIndMat);
   for (const sx of [-1, 1]) {
     const hl = roundHeadlights
       ? new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.06, 12), headMat)
@@ -176,7 +216,7 @@ function addLightsAndPlates(g, halfW, y, fz, rz, plateBg = '#f8fafc', roundHeadl
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.06), tailMat);
     tl.position.set(sx * (halfW - 0.26), y + 0.04, rz);
 
-    const ind = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.06), indMat);
+    const ind = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.06), sx > 0 ? leftIndMat : rightIndMat);
     ind.position.set(sx * (halfW - 0.12), y - 0.04, fz);
     g.add(hl, tl, ind);
   }
@@ -257,7 +297,15 @@ function addWheelArches(g, halfW, zs, radius, mat) {
 export function buildScooterBody(chassisGroup, frontForkGroup, spec, colorHex) {
   const wheels = [];
   const steerWheels = [];
-  const paintMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(colorHex || spec.defaultColor), roughness: 0.28, metalness: 0.35 });
+  const paintMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(colorHex || spec.defaultColor),
+    map: getDustOverlayTexture(),
+    roughness: 0.32,
+    metalness: 0.3,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 1.05,
+  });
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.7, metalness: 0.2 });
   const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.2, metalness: 0.85 });
   const seatMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88 });
@@ -310,9 +358,13 @@ export function buildScooterBody(chassisGroup, frontForkGroup, spec, colorHex) {
   );
   plate.position.set(0, 0.56, -0.9);
   plate.rotation.y = Math.PI;
-  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.06), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+  const tailMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0xef4444, emissiveIntensity: 0.9, roughness: 0.25 });
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.06), tailMat);
   tail.position.set(0, 0.68, -0.88);
+  chassisGroup.userData.signalLights = chassisGroup.userData.signalLights || { tailMats: [], leftIndMats: [], rightIndMats: [] };
+  chassisGroup.userData.signalLights.tailMats.push(tailMat);
   chassisGroup.add(plate, tail);
+  chassisGroup.add(createVehicleContactShadow(1.15, 2.15));
 
   return { wheels, steerWheels };
 }
@@ -323,21 +375,29 @@ export function buildFourOrThreeWheelerBody(chassisGroup, spec, colorHex) {
   const steerWheels = [];
   const bodyCol = new THREE.Color(colorHex || spec.defaultColor);
   const accentCol = new THREE.Color(spec.accentColor || '#1e293b');
-  const paintMat = new THREE.MeshStandardMaterial({
+  const paintMat = new THREE.MeshPhysicalMaterial({
     color: bodyCol,
     map: getDustOverlayTexture(),
-    roughness: 0.32,
-    metalness: 0.35,
+    roughness: 0.34,
+    metalness: 0.32,
+    clearcoat: 0.86,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 1.05,
   });
   const accentMat = new THREE.MeshStandardMaterial({ color: accentCol, roughness: 0.5, metalness: 0.25 });
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.78, metalness: 0.15 });
-  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.9 });
-  const glassMat = new THREE.MeshStandardMaterial({
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.18, metalness: 0.92, envMapIntensity: 1.15 });
+  const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0x0f172a,
-    roughness: 0.1,
-    metalness: 0.75,
+    roughness: 0.06,
+    metalness: 0.12,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    ior: 1.5,
+    reflectivity: 0.9,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.62,
+    envMapIntensity: 1.25,
   });
 
   const addAxleWheels = (halfTrack, zPos, radius, width, isSteer = false, rimCol = 0x94a3b8) => {
@@ -585,6 +645,10 @@ export function buildFourOrThreeWheelerBody(chassisGroup, spec, colorHex) {
     addSideMirrors(chassisGroup, 1.0, 1.36, 0.72, trimMat);
     addLightsAndPlates(chassisGroup, 0.94, 0.92, 2.24, -2.24, '#f8fafc', true);
   }
+
+  const shadowW = id === 'auto_rickshaw' ? 1.85 : 2.35;
+  const shadowL = id === 'auto_rickshaw' ? 2.9 : (id === 'hatchback' ? 4.0 : 4.85);
+  chassisGroup.add(createVehicleContactShadow(shadowW, shadowL));
 
   return { wheels, steerWheels };
 }
